@@ -28,6 +28,28 @@ TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 CONDITION_IDS = "1000|1500|2000|2010|2020|2030|2500|3000"
 
 TOKEN_CACHE = {"token": None, "expires_at": None}
+API_USAGE = {"day": "", "calls": 0}
+API_USAGE_LOCK = threading.Lock()
+
+
+def record_api_call():
+    """Track daily Browse API call count for quota visibility."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with API_USAGE_LOCK:
+        if API_USAGE["day"] != today:
+            API_USAGE["day"] = today
+            API_USAGE["calls"] = 0
+        API_USAGE["calls"] += 1
+        return API_USAGE["calls"]
+
+
+def get_api_usage():
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with API_USAGE_LOCK:
+        if API_USAGE["day"] != today:
+            return {"day": today, "calls": 0, "daily_limit": getattr(config, "EBAY_DAILY_CALL_BUDGET", 4500)}
+        return {"day": API_USAGE["day"], "calls": API_USAGE["calls"],
+                "daily_limit": getattr(config, "EBAY_DAILY_CALL_BUDGET", 4500)}
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
@@ -123,6 +145,16 @@ def get_shipping(item):
     return min(costs) if costs else None
 
 
+def listing_image(item):
+    """The listing's main photo as an https URL, or "" when eBay sent none."""
+    images = [item.get("image")] + list(item.get("thumbnailImages") or [])
+    for image in images:
+        url = image.get("imageUrl") if isinstance(image, dict) else None
+        if isinstance(url, str) and url.startswith("https://"):
+            return url
+    return ""
+
+
 def parse_item(item):
     money = item.get("price")
     if not isinstance(money, dict) or money.get("currency", "USD") != "USD":
@@ -137,6 +169,7 @@ def parse_item(item):
     created = datetime.fromisoformat(created_str.replace("Z", "+00:00")) if created_str else None
     item_id = item.get("legacyItemId") or (item.get("itemId", "").split("|") + ["", ""])[1]
     return {
+        "image_url": listing_image(item),
         "item_id": item_id,
         "title": item.get("title", ""),
         "price": price,
@@ -267,7 +300,8 @@ def html_to_lines(html_text):
     return [line for line in lines if line][:300]
 
 
-def search_listings(category_id, *, age_hours=None, paginate=False, report=None):
+def search_listings(category_id, *, age_hours=None, paginate=False, report=None,
+                    q=None, min_price=None, max_price=None, limit=None):
     """Active fixed-price listings. Paginated searches cover the requested start-date window.
 
     eBay caps each search at 10,000 results; report incomplete coverage rather than claiming all.
@@ -284,22 +318,30 @@ def search_listings(category_id, *, age_hours=None, paginate=False, report=None)
         f"conditionIds:{{{CONDITION_IDS}}}",
         f"itemLocationCountry:{config.ITEM_LOCATION_COUNTRY}",
     ]
+    if min_price is not None or max_price is not None:
+        lo = "" if min_price is None else f"{float(min_price):.0f}"
+        hi = "" if max_price is None else f"{float(max_price):.0f}"
+        filters.append(f"price:[{lo}..{hi}]")
+        filters.append("priceCurrency:USD")
     if paginate:
         start_date = cutoff.isoformat(timespec="milliseconds").replace("+00:00", "Z")
         # A fixed upper bound becomes invalid on later pages. Bound it locally instead.
         filters.append(f"itemStartDate:[{start_date}]")
-    page_size = config.COMBO_PAGE_SIZE if paginate else config.LISTINGS_PER_SEARCH
+    page_size = limit or (config.COMBO_PAGE_SIZE if paginate else config.LISTINGS_PER_SEARCH)
     params = {
         "category_ids": category_id,
         "filter": ",".join(filters),
         "sort": "newlyListed",
         "limit": page_size,
     }
+    if q:
+        params["q"] = q
     listings, seen = [], set()
     offset = 0
     while True:
         params = {**params, "offset": offset}
         try:
+            record_api_call()
             response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
             if response.status_code == 401:
                 TOKEN_CACHE["token"] = None

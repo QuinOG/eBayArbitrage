@@ -9,17 +9,21 @@ Stores owned parts in data/inventory.json and recommends:
 """
 
 import json
+import math
 import os
 import re
 import threading
 import time
 import uuid
 
+import compat
+import local_flip
+
 INVENTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "inventory.json")
 BUILDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "builds.json")
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 
-CATEGORIES = ("ram", "cpu", "mobo", "gpu", "storage", "psu", "case", "cooler")
+CATEGORIES = ("ram", "cpu", "mobo", "gpu", "storage", "psu", "case", "cooler", "other")
 CATEGORY_LABELS = {
     "ram": "RAM",
     "cpu": "CPU",
@@ -29,25 +33,25 @@ CATEGORY_LABELS = {
     "psu": "PSU",
     "case": "Case",
     "cooler": "Cooler",
+    "other": "Other",
 }
 
 
 def detect_specs(category, name, explicit_platform="", explicit_ram_type="", explicit_capacity_gb=None):
-    """Infer platform/socket, DDR generation, per-stick capacity, and speed from a part name."""
+    """Infer platform/socket, DDR generation, per-stick capacity, and speed using compat.py."""
     t = (name or "").upper()
-    ram_type = (explicit_ram_type or "").upper()
-    platform = (explicit_platform or "").upper()
+    parsed = compat.detect_specs(name or "", category=category)
+    platform = (explicit_platform or "").strip().upper() or parsed.get("platform") or ""
+    ram_type = (explicit_ram_type or "").strip().upper()
+    if not ram_type:
+        ddr = parsed.get("ddr") or ""
+        if ddr in ("DDR3", "DDR4", "DDR5"):
+            ram_type = ddr
+        elif ddr == "DDR4/DDR5":
+            ram_type = "DDR5" if "DDR5" in t else ("DDR4" if "DDR4" in t else "")
+
     cap_gb = explicit_capacity_gb
     speed_mhz = None
-
-    if not ram_type:
-        if "DDR5" in t:
-            ram_type = "DDR5"
-        elif "DDR4" in t:
-            ram_type = "DDR4"
-        elif "DDR3" in t:
-            ram_type = "DDR3"
-
     if category == "ram":
         if cap_gb is None:
             m_cap = re.search(r"(\d{1,3})\s*GB", t)
@@ -57,28 +61,12 @@ def detect_specs(category, name, explicit_platform="", explicit_ram_type="", exp
         if m_spd:
             speed_mhz = int(m_spd.group(1))
 
-    if not platform and category in ("cpu", "mobo"):
-        if re.search(r"\b(?:AM5|B650|X670|X870|B850|A620|RYZEN\s*[579]\s*[789]\d{3})\b", t):
-            platform = "AM5"
-            ram_type = ram_type or "DDR5"
-        elif re.search(r"\b(?:AM4|B450|B550|X470|X570|A320|A520|RYZEN\s*[3579]\s*[1-5]\d{3})\b", t):
-            platform = "AM4"
-            ram_type = ram_type or "DDR4"
-        elif re.search(r"\b(?:LGA\s*1700|B660|B760|Z690|Z790|H610|H670|I[3579]-1[234]\d{3})\b", t):
-            platform = "LGA1700"
-            ram_type = ram_type or ("DDR5" if "DDR5" in t else "DDR4")
-        elif re.search(r"\b(?:LGA\s*1200|B460|B560|Z490|Z590|H410|H510|I[3579]-1[01]\d{3})\b", t):
-            platform = "LGA1200"
-            ram_type = ram_type or "DDR4"
-        elif re.search(r"\b(?:LGA\s*1151|H310|B360|B365|Z370|Z390|Z270|H110|I[3579]-[6789]\d{3})\b", t):
-            platform = "LGA1151"
-            ram_type = ram_type or "DDR4"
-
     return {
         "platform": platform,
         "ram_type": ram_type,
         "capacity_gb": cap_gb,
         "speed_mhz": speed_mhz,
+        "gpu_model": parsed.get("gpu_model") or "",
     }
 
 
@@ -86,7 +74,8 @@ def _default_items():
     return []
 
 
-def load_inventory(path=INVENTORY_FILE):
+def load_inventory(path=None):
+    path = INVENTORY_FILE if path is None else path
     with _LOCK:
         if not os.path.exists(path):
             return _default_items()
@@ -98,7 +87,8 @@ def load_inventory(path=INVENTORY_FILE):
             return []
 
 
-def save_inventory(items, path=INVENTORY_FILE):
+def save_inventory(items, path=None):
+    path = INVENTORY_FILE if path is None else path
     with _LOCK:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
@@ -124,8 +114,8 @@ def normalize_item(body, existing_id=None):
         unit_cost = float(body.get("unit_cost") or 0.0)
     except (TypeError, ValueError):
         raise ValueError("Unit cost must be a number of 0 or more.")
-    if unit_cost < 0 or unit_cost > 100000:
-        raise ValueError("Unit cost must be 0 or more.")
+    if not math.isfinite(unit_cost) or unit_cost < 0 or unit_cost > 100000:
+        raise ValueError("Unit cost must be a finite number of 0 or more.")
 
     cap_raw = body.get("capacity_gb")
     cap_gb = None
@@ -158,32 +148,35 @@ def normalize_item(body, existing_id=None):
     }
 
 
-def add_item(body, path=INVENTORY_FILE):
+def add_item(body, path=None):
     item = normalize_item(body)
-    items = load_inventory(path)
-    items.insert(0, item)
-    save_inventory(items, path)
+    with _LOCK:
+        items = load_inventory(path)
+        items.insert(0, item)
+        save_inventory(items, path)
     return item
 
 
-def update_item(item_id, body, path=INVENTORY_FILE):
-    items = load_inventory(path)
-    for idx, cur in enumerate(items):
-        if cur["id"] == item_id:
-            merged = {**cur, **body}
-            updated = normalize_item(merged, existing_id=item_id)
-            items[idx] = updated
-            save_inventory(items, path)
-            return updated
+def update_item(item_id, body, path=None):
+    with _LOCK:
+        items = load_inventory(path)
+        for idx, cur in enumerate(items):
+            if cur["id"] == item_id:
+                merged = {**cur, **body}
+                updated = normalize_item(merged, existing_id=item_id)
+                items[idx] = updated
+                save_inventory(items, path)
+                return updated
     return None
 
 
-def delete_item(item_id, path=INVENTORY_FILE):
-    items = load_inventory(path)
-    kept = [it for it in items if it["id"] != item_id]
-    if len(kept) == len(items):
-        return False
-    save_inventory(kept, path)
+def delete_item(item_id, path=None):
+    with _LOCK:
+        items = load_inventory(path)
+        kept = [it for it in items if it["id"] != item_id]
+        if len(kept) == len(items):
+            return False
+        save_inventory(kept, path)
     return True
 
 
@@ -229,68 +222,110 @@ def suggest_builds(items):
     # 1. If the user owns a CPU or Motherboard, anchor a build around it first.
     if cpus or mobos:
         anchor = cpus[0] if cpus else mobos[0]
-        plat = anchor.get("platform") or "AM4"
-        ram_gen = anchor.get("ram_type") or ("DDR5" if plat == "AM5" else "DDR4")
+        anchor_specs = compat.detect_specs(anchor["name"], category=anchor["category"])
+        plat = anchor.get("platform") or anchor_specs.get("platform") or ""
+        plat_label = plat or "Unknown Platform"
+        ram_gen = anchor.get("ram_type") or (
+            anchor_specs.get("ddr") if anchor_specs.get("ddr") in ("DDR4", "DDR5") else ("DDR5" if plat == "AM5" else "DDR4")
+        )
         owned_list = [f"{CATEGORY_LABELS[anchor['category']]}: {anchor['name']}"]
+        owned_cost = float(anchor.get("unit_cost") or 0.0)
         missing = []
-        est_spend = 0
+        est_spend = 0.0
 
         if anchor["category"] == "cpu":
-            matching_mobo = next((m for m in mobos if not m.get("platform") or m.get("platform") == plat), None)
+            matching_mobo = next(
+                (m for m in mobos if plat and (m.get("platform") or compat.detect_specs(m["name"], "mobo").get("platform")) == plat),
+                None,
+            )
             if matching_mobo:
                 owned_list.append(f"Motherboard: {matching_mobo['name']}")
+                owned_cost += float(matching_mobo.get("unit_cost") or 0.0)
             else:
-                missing.append({"part": "Motherboard", "target": f"{plat} {ram_gen} board", "budget": 90})
-                est_spend += 90
+                mb_cost = local_flip.PART_COMPLETION_COSTS.get(f"mobo_{plat}", 85.0)
+                missing.append({"part": "Motherboard", "target": f"{plat_label} {ram_gen} board", "budget": mb_cost})
+                est_spend += mb_cost
         else:
-            matching_cpu = next((c for c in cpus if not c.get("platform") or c.get("platform") == plat), None)
+            matching_cpu = next(
+                (c for c in cpus if plat and (c.get("platform") or compat.detect_specs(c["name"], "cpu").get("platform")) == plat),
+                None,
+            )
             if matching_cpu:
                 owned_list.append(f"CPU: {matching_cpu['name']}")
+                owned_cost += float(matching_cpu.get("unit_cost") or 0.0)
             else:
-                missing.append({"part": "CPU", "target": f"Compatible {plat} 6-core CPU", "budget": 95})
-                est_spend += 95
+                cpu_cost = local_flip.PART_COMPLETION_COSTS.get(f"cpu_{plat}", 95.0)
+                missing.append({"part": "CPU", "target": f"Compatible {plat_label} 6-core CPU", "budget": cpu_cost})
+                est_spend += cpu_cost
 
         matching_ram = ddr5_ram if ram_gen == "DDR5" else ddr4_ram
         if matching_ram:
             r = matching_ram[0]
-            owned_list.append(f"RAM: {min(2, r['quantity'])}x {r['name']}")
+            used_sticks = min(2, r["quantity"])
+            owned_list.append(f"RAM: {used_sticks}x {r['name']}")
+            owned_cost += float(r.get("unit_cost") or 0.0) * used_sticks
         else:
-            missing.append({"part": "RAM", "target": f"32GB (2x16GB) {ram_gen}", "budget": 65 if ram_gen == "DDR4" else 95})
-            est_spend += 65 if ram_gen == "DDR4" else 95
+            r_cost = local_flip.PART_COMPLETION_COSTS["ram_32_ddr5"] if ram_gen == "DDR5" else local_flip.PART_COMPLETION_COSTS["ram_16_ddr4"]
+            missing.append({"part": "RAM", "target": f"{'32GB' if ram_gen == 'DDR5' else '16GB'} {ram_gen}", "budget": r_cost})
+            est_spend += r_cost
 
+        target_gpu = "RTX 3070" if plat in ("AM4", "LGA1700") else ("RTX 4070" if plat == "AM5" else "RTX 3060")
         if gpus:
-            owned_list.append(f"GPU: {gpus[0]['name']}")
+            g = gpus[0]
+            owned_list.append(f"GPU: {g['name']}")
+            owned_cost += float(g.get("unit_cost") or 0.0)
+            g_spec = compat.parse_gpu_specs(g["name"])
+            if g_spec.get("gpu_model"):
+                target_gpu = g_spec["gpu_model"]
         else:
-            missing.append({"part": "GPU", "target": "RTX 3060 12GB / RX 6600 XT", "budget": 195})
-            est_spend += 195
+            gpu_target, gpu_cost, _ = local_flip.TARGET_GPU_BY_PLATFORM_TIER.get(
+                (plat, anchor_specs.get("cpu_tier") or "mid"), ("RTX 3060 TI", 215.0, 650)
+            )
+            target_gpu = gpu_target
+            missing.append({"part": "GPU", "target": f"{gpu_target} (used)", "budget": gpu_cost})
+            est_spend += gpu_cost
 
         if not by_cat.get("storage"):
-            missing.append({"part": "Storage", "target": "1TB NVMe M.2 SSD", "budget": 50})
-            est_spend += 50
+            missing.append({"part": "Storage", "target": "1TB NVMe M.2 SSD", "budget": local_flip.PART_COMPLETION_COSTS["nvme"]})
+            est_spend += local_flip.PART_COMPLETION_COSTS["nvme"]
         else:
             owned_list.append(f"Storage: {by_cat['storage'][0]['name']}")
+            owned_cost += float(by_cat["storage"][0].get("unit_cost") or 0.0)
 
         if not by_cat.get("psu"):
-            missing.append({"part": "PSU", "target": "550W-650W 80+ Bronze PSU", "budget": 45})
-            est_spend += 45
+            missing.append({"part": "PSU", "target": "650W 80+ Bronze/Gold PSU", "budget": local_flip.PART_COMPLETION_COSTS["psu_650"]})
+            est_spend += local_flip.PART_COMPLETION_COSTS["psu_650"]
         else:
             owned_list.append(f"PSU: {by_cat['psu'][0]['name']}")
+            owned_cost += float(by_cat["psu"][0].get("unit_cost") or 0.0)
 
         if not by_cat.get("case"):
-            missing.append({"part": "Case", "target": "Tempered glass mATX/ATX case", "budget": 50})
-            est_spend += 50
+            missing.append({"part": "Case", "target": "RGB tempered-glass mATX/ATX case", "budget": local_flip.PART_COMPLETION_COSTS["case"]})
+            est_spend += local_flip.PART_COMPLETION_COSTS["case"]
         else:
             owned_list.append(f"Case: {by_cat['case'][0]['name']}")
+            owned_cost += float(by_cat["case"][0].get("unit_cost") or 0.0)
+
+        est_local_sale = round(
+            local_flip.LOCAL_GPU_SALE_BASE.get(target_gpu, 620.0) + local_flip.PLATFORM_SALE_ADJ.get(plat, 0.0), 2
+        )
+        owned_cost = round(owned_cost, 2)
+        est_spend = round(est_spend, 2)
+        total_build_cost = round(owned_cost + est_spend, 2)
+        est_net_profit = round(est_local_sale - total_build_cost, 2)
 
         builds.append({
-            "title": f"{plat} Custom Build (Anchored on {anchor['name']})",
+            "title": f"{plat_label} Custom Build (Anchored on {anchor['name']})",
             "tier": "Owned Platform",
             "builds_possible": 1,
             "owned_used": owned_list,
             "missing_parts": missing,
+            "owned_cost": owned_cost,
             "est_remaining_spend": est_spend,
-            "est_local_sale": est_spend + 185,
-            "why": f"Uses your owned {anchor['name']} and avoids buying duplicate {ram_gen} platform parts.",
+            "total_build_cost": total_build_cost,
+            "est_local_sale": est_local_sale,
+            "est_net_profit": est_net_profit,
+            "why": f"Uses your owned {anchor['name']} ({plat_label}/{ram_gen}) paired with {target_gpu} for an estimated ${est_local_sale:.0f} local sale.",
         })
 
     # 2. DDR4 RAM-anchored builds (handles 4x16GB -> 2x 32GB builds + 1x 64GB build!)
@@ -394,25 +429,38 @@ def suggest_builds(items):
     return builds
 
 
-def suggest_purchases(items, scanned_listings, limit=12):
+def suggest_purchases(items, scanned_listings, limit=12, triage_state=None):
     """
-    Cross-reference owned inventory against live scanned eBay listings and return
-    the best complementary purchases to make right now.
+    Cross-reference owned inventory against live scanned eBay listings using compat.py
+    and local_flip.py, ranking the best complementary purchases by local build profit unlocked.
     """
     if not items or not scanned_listings:
         return []
 
+    import triage as _triage
+    tri = triage_state if triage_state is not None else _triage.load_triage()
+
     owned_ram_types = {it["ram_type"] for it in items if it["category"] == "ram" and it.get("ram_type")}
-    owned_platforms = {it["platform"] for it in items if it.get("platform")}
-    owned_cats = {it["category"] for it in items}
-    needs_gpu = "gpu" not in owned_cats and bool(owned_ram_types or owned_platforms)
+    owned_cpus = [it for it in items if it["category"] == "cpu"]
+    owned_mobos = [it for it in items if it["category"] == "mobo"]
+    owned_gpus = [it for it in items if it["category"] == "gpu"]
+    owned_platforms = set()
+    for it in items:
+        plat = it.get("platform") or compat.detect_specs(it["name"], it["category"]).get("platform")
+        if plat:
+            owned_platforms.add(plat)
+    needs_gpu = not owned_gpus and bool(owned_ram_types or owned_platforms)
+    needs_cpu = not owned_cpus and bool(owned_mobos)
+    needs_mobo = not owned_mobos and bool(owned_cpus)
 
     matches = []
     for d in scanned_listings:
         if d.get("confidence") == "none":
             continue
+        iid = d.get("item_id") or d.get("listing_url") or d.get("title")
+        if _triage.is_hidden(iid, d.get("price", 0), tri):
+            continue
         title = d.get("title") or ""
-        t_up = title.upper()
         parts = d.get("parts") or []
         part_kinds = {p["part"] for p in parts}
         flags_text = " ".join(d.get("flags") or []).lower()
@@ -421,52 +469,87 @@ def suggest_purchases(items, scanned_listings, limit=12):
         if any(bad in flags_text for bad in ("damaged", "not working", "for parts", "untested", "as-is")):
             continue
 
+        combined_text = " ".join([title] + [str(p.get("model") or "") for p in parts])
+        l_specs = compat.detect_specs(combined_text)
+        l_plat = l_specs.get("platform") or ""
+        l_ddr = l_specs.get("ddr") or ""
+
         reasons = []
         fit_score = 0
+        completes_build = False
 
         # Case A: User owns DDR4/DDR5 RAM -> prioritize compatible CPU+Mobo combos with NO RAM!
         if owned_ram_types and "cpu" in part_kinds and "mobo" in part_kinds and "ram" not in part_kinds:
-            is_ddr5 = "DDR5" in t_up or any(k in t_up for k in ("AM5", "B650", "X670", "X870", "B850"))
-            listing_ram = "DDR5" if is_ddr5 else "DDR4"
-            if listing_ram in owned_ram_types:
-                reasons.append(f"Pairs with your owned {listing_ram} RAM (listing has no RAM)")
-                fit_score += 40
-                if "ram isn't included" in flags_text:
-                    fit_score += 10
+            for ram_gen in owned_ram_types:
+                if compat.ddr_compatible(ram_gen, l_ddr) is True:
+                    reasons.append(f"Pairs with your owned {ram_gen} RAM (listing has no RAM)")
+                    fit_score += 45
+                    if "ram isn't included" in flags_text:
+                        fit_score += 10
+                    break
 
-        # Case B: User owns a CPU or Mobo -> look for matching platform or GPU
-        if owned_platforms:
-            for plat in owned_platforms:
-                if plat in t_up:
-                    reasons.append(f"Matches your {plat} platform")
-                    fit_score += 25
+        # Case B: User owns a CPU or Mobo -> match exact compatible platform via compat.py
+        if owned_platforms and l_plat and l_plat in owned_platforms:
+            if needs_mobo and "mobo" in part_kinds and "cpu" not in part_kinds:
+                reasons.append(f"Compatible {l_plat} motherboard for your owned CPU")
+                fit_score += 50
+                completes_build = True
+            elif needs_cpu and "cpu" in part_kinds and "mobo" not in part_kinds:
+                reasons.append(f"Compatible {l_plat} CPU for your owned motherboard")
+                fit_score += 50
+                completes_build = True
+            elif "ram" in part_kinds and "cpu" not in part_kinds and "mobo" not in part_kinds:
+                reasons.append(f"Compatible {l_ddr or l_plat} RAM for your {l_plat} build")
+                fit_score += 30
+            else:
+                reasons.append(f"Matches your {l_plat} platform")
+                fit_score += 25
 
         # Case C: User needs a GPU to complete a build
-        if needs_gpu and d.get("search") == "GPU" and "gpu" in part_kinds:
-            reasons.append("Completes a full build with your owned parts (you need a GPU)")
-            fit_score += 20
+        if needs_gpu and "gpu" in part_kinds and l_specs.get("gpu_model"):
+            reasons.append(f"Completes a full build with your owned parts ({l_specs['gpu_model']})")
+            fit_score += 35
+            completes_build = True
+
+        # Case D: User owns a GPU -> needs a modern CPU+Mobo combo
+        if owned_gpus and "cpu" in part_kinds and "mobo" in part_kinds and l_plat in ("AM4", "AM5", "LGA1700"):
+            reasons.append(f"{l_plat} combo pairs with your owned {owned_gpus[0]['name']}")
+            fit_score += 40
+            completes_build = True
 
         if not reasons:
             continue
 
         profit = d.get("profit", 0)
-        # Strict filter: only recommend listings that are near or above break-even on strict pricing.
-        if profit < -25:
+        lf = d.get("local_flip") or local_flip.estimate_local_flip(d, parts, extras=d.get("extras"))
+        local_profit = lf.get("local_profit", 0.0)
+
+        # Keep listings that either beat strict part-out break-even OR yield strong local flip profit.
+        if profit < -25 and local_profit < 80:
             continue
 
+        rank_score = fit_score + max(profit, local_profit * 0.5)
         matches.append({
+            "item_id": d.get("item_id", ""),
             "title": title,
             "listing_url": d.get("listing_url", ""),
+            "image_url": d.get("image_url", ""),
             "search": d.get("search", ""),
             "price": d.get("price", 0),
             "shipping": d.get("shipping", 0),
             "tax": d.get("tax", 0),
             "parts_value": d.get("parts_value", 0),
             "profit": profit,
+            "local_profit": local_profit,
+            "est_local_sale": lf.get("est_local_sale", 0.0),
+            "total_build_cost": lf.get("total_build_cost", 0.0),
+            "max_buy_price": lf.get("max_buy_price", 0.0),
+            "max_offer_price": lf.get("max_offer_price", 0.0),
+            "completes_build": completes_build,
             "confidence": d.get("confidence", "low"),
             "post_date": d.get("post_date", ""),
             "reasons": reasons,
-            "score": fit_score + profit,
+            "score": round(rank_score, 2),
         })
 
     matches.sort(key=lambda m: m["score"], reverse=True)
@@ -514,8 +597,8 @@ def normalize_build(body, existing_id=None):
         sale_price = float(body.get("sale_price") or 0.0)
     except (TypeError, ValueError):
         raise ValueError("Costs and sale price must be numbers of 0 or more.")
-    if parts_cost < 0 or extra_cost < 0 or sale_price < 0:
-        raise ValueError("Costs and sale price must be 0 or more.")
+    if not all(math.isfinite(x) and x >= 0 for x in (parts_cost, extra_cost, sale_price)):
+        raise ValueError("Costs and sale price must be finite numbers of 0 or more.")
     total_cost = round(parts_cost + extra_cost, 2)
     net_profit = round(sale_price - total_cost, 2) if status == "sold" and sale_price > 0 else None
     notes = str(body.get("notes") or "").strip()[:400]
@@ -537,29 +620,32 @@ def normalize_build(body, existing_id=None):
 
 def add_build(body, path=BUILDS_FILE):
     rec = normalize_build(body)
-    builds = load_builds(path)
-    builds.insert(0, rec)
-    save_builds(builds, path)
+    with _LOCK:
+        builds = load_builds(path)
+        builds.insert(0, rec)
+        save_builds(builds, path)
     return rec
 
 
 def update_build(build_id, body, path=BUILDS_FILE):
-    builds = load_builds(path)
-    for idx, cur in enumerate(builds):
-        if cur["id"] == build_id:
-            updated = normalize_build({**cur, **body}, existing_id=build_id)
-            builds[idx] = updated
-            save_builds(builds, path)
-            return updated
+    with _LOCK:
+        builds = load_builds(path)
+        for idx, cur in enumerate(builds):
+            if cur["id"] == build_id:
+                updated = normalize_build({**cur, **body}, existing_id=build_id)
+                builds[idx] = updated
+                save_builds(builds, path)
+                return updated
     return None
 
 
 def delete_build(build_id, path=BUILDS_FILE):
-    builds = load_builds(path)
-    kept = [b for b in builds if b["id"] != build_id]
-    if len(kept) == len(builds):
-        return False
-    save_builds(kept, path)
+    with _LOCK:
+        builds = load_builds(path)
+        kept = [b for b in builds if b["id"] != build_id]
+        if len(kept) == len(builds):
+            return False
+        save_builds(kept, path)
     return True
 
 

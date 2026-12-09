@@ -94,7 +94,7 @@ class DeskTest(unittest.TestCase):
         self.assertTrue(response.get_json()["shipping_unknown"])
 
     def test_pages_still_available(self):
-        for url, text in [("/", "PC deal desk"), ("/scanner", "Scanning eBay"), ("/evaluate", "Evaluate a listing")]:
+        for url, text in [("/", "Deal desk"), ("/scanner", "Scanning eBay"), ("/evaluate", "Evaluate a listing")]:
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
             self.assertIn(text, response.text)

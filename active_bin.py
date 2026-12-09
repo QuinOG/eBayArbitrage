@@ -31,6 +31,8 @@ import ebay_api
 
 CACHE_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bin_cache.db")
 _DB_LOCK = threading.Lock()
+_MEM_CACHE = {}  # abs_db_path -> {"mtime": float, "rows": {(part, model): record}}
+MISS_TTL_SECONDS = 24 * 3600
 
 PART_CATEGORIES = {
     "cpu": "164",
@@ -47,6 +49,8 @@ JUNK_RE = re.compile(
     r"read desc|box only|empty box|cooler only|fan only|heatsink only|no cpu|"
     r"shield only|i/?o shield|backplate only|no post|won'?t post|parts only|repair|"
     r"defective|faulty|dead|artifact|waterblock only|shroud only|pcb only|"
+    r"no display|no signal|no video|black screen|cracked|water damage|liquid damage|"
+    r"shorted|burned|burnt|missing fan|no fan|"
     r"engineering sample|\bES\b|\bQS\b|laptop|notebook|chromebook",
     re.IGNORECASE,
 )
@@ -84,40 +88,71 @@ def _connect(db_path=CACHE_DB):
     return conn
 
 
-def get_cached(part, model, db_path=CACHE_DB, ttl_days=None):
+def _load_mem_cache(db_path):
+    """Load all rows from db_path into memory, reloading only when the DB file changes."""
+    abs_path = os.path.abspath(db_path)
+    if not os.path.exists(abs_path):
+        _MEM_CACHE.pop(abs_path, None)
+        return {}
+    try:
+        mtime = os.path.getmtime(abs_path)
+    except OSError:
+        return {}
+    cached = _MEM_CACHE.get(abs_path)
+    if cached is not None and cached["mtime"] == mtime:
+        return cached["rows"]
+    rows = {}
+    try:
+        with closing(_connect(abs_path)) as conn:
+            for row in conn.execute(
+                "SELECT part, model, value, raw_floor, sample_count, confidence, discount, fetched_at, samples_json "
+                "FROM bin_comps"
+            ):
+                part, model, value, raw_floor, sample_count, confidence, discount, fetched_at, samples_json = row
+                rows[(part, model)] = {
+                    "value": value,
+                    "raw_floor": raw_floor,
+                    "sales": sample_count,
+                    "confidence": confidence,
+                    "kind": "active_bin",
+                    "discount": discount,
+                    "fetched_at": fetched_at,
+                    "priced_as": model,
+                    "samples": json.loads(samples_json),
+                }
+    except sqlite3.Error:
+        return {}
+    _MEM_CACHE[abs_path] = {"mtime": mtime, "rows": rows}
+    return rows
+
+
+def get_cached(part, model, db_path=CACHE_DB, ttl_days=None, include_miss=False):
     """Return cached active BIN estimate if present and fresh, else None."""
     ttl = (config.ACTIVE_BIN_TTL_DAYS if ttl_days is None else ttl_days) * 86400
     with _DB_LOCK:
-        try:
-            with closing(_connect(db_path)) as conn:
-                row = conn.execute(
-                    "SELECT value, raw_floor, sample_count, confidence, discount, fetched_at, samples_json "
-                    "FROM bin_comps WHERE part = ? AND model = ?",
-                    (part, model),
-                ).fetchone()
-        except sqlite3.Error:
-            return None
-    if not row:
+        rows = _load_mem_cache(db_path)
+        rec = rows.get((part, model))
+    if not rec:
         return None
-    value, raw_floor, sample_count, confidence, discount, fetched_at, samples_json = row
-    if ttl > 0 and (time.time() - fetched_at) > ttl:
+    age = time.time() - rec["fetched_at"]
+    if rec["value"] < 0:
+        if include_miss and age <= MISS_TTL_SECONDS:
+            return dict(rec)
         return None
-    return {
-        "value": value,
-        "raw_floor": raw_floor,
-        "sales": sample_count,
-        "confidence": confidence,
-        "kind": "active_bin",
-        "discount": discount,
-        "fetched_at": fetched_at,
-        "priced_as": model,
-        "samples": json.loads(samples_json),
-    }
+    if ttl > 0 and age > ttl:
+        return None
+    return dict(rec)
+
+
+def is_cached_or_missed(part, model, db_path=CACHE_DB, ttl_days=None):
+    """True if a fresh BIN value OR a fresh negative-cache miss exists for (part, model)."""
+    return get_cached(part, model, db_path=db_path, ttl_days=ttl_days, include_miss=True) is not None
 
 
 def save_cached(part, model, record, db_path=CACHE_DB):
+    abs_path = os.path.abspath(db_path)
     with _DB_LOCK:
-        with closing(_connect(db_path)) as conn:
+        with closing(_connect(abs_path)) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO bin_comps
@@ -137,6 +172,7 @@ def save_cached(part, model, record, db_path=CACHE_DB):
                 ),
             )
             conn.commit()
+        _MEM_CACHE.pop(abs_path, None)
 
 
 def _model_tokens(part, model):
@@ -181,12 +217,12 @@ def title_matches_model(part, model, title):
             continue
         return False
 
-    # Guard against GPU/CPU variant mismatches (e.g. searching "RTX 3060" matching "RTX 3060 Ti",
-    # or searching "i5-9400" matching "i5-9400F").
+    # Guard against GPU/CPU variant mismatches (e.g. searching "RTX 3060" matching "RTX 3060 Ti"
+    # or "RTX 3060Ti", or searching "i5-9400" matching "i5-9400F").
     if part == "gpu":
-        for suf in ("TI", "SUPER", "XT", "XTX"):
-            in_model = bool(re.search(rf"\b{suf}\b", m_upper))
-            in_title = bool(re.search(rf"\b{suf}\b", t_upper))
+        for suf in ("TI", "SUPER", "XT", "XTX", "GRE"):
+            in_model = bool(re.search(rf"(?:\b|\d){suf}\b", m_upper))
+            in_title = bool(re.search(rf"(?:\b|\d){suf}\b", t_upper))
             if in_model != in_title:
                 return False
         m_vram = re.search(r"\b(\d{1,2})GB\b", m_upper)
@@ -262,9 +298,9 @@ def fetch_active_bin(part, model, force_refresh=False, db_path=CACHE_DB):
     if part not in PART_CATEGORIES or not model:
         return None
     if not force_refresh:
-        cached = get_cached(part, model, db_path=db_path)
+        cached = get_cached(part, model, db_path=db_path, include_miss=True)
         if cached is not None:
-            return cached
+            return None if cached["value"] < 0 else cached
     if not _can_call_live_ebay():
         return None
 
@@ -306,6 +342,15 @@ def fetch_active_bin(part, model, force_refresh=False, db_path=CACHE_DB):
 
     result = compute_strict_bin_value(totals)
     if result is None:
+        save_cached(part, model, {
+            "value": -1.0,
+            "raw_floor": 0.0,
+            "sales": len(totals),
+            "confidence": "none",
+            "discount": config.ACTIVE_BIN_DISCOUNT,
+            "fetched_at": time.time(),
+            "samples": [],
+        }, db_path=db_path)
         return None
     result["priced_as"] = model
     save_cached(part, model, result, db_path=db_path)

@@ -3,6 +3,7 @@
 import argparse
 import hmac
 import json
+import os
 
 from werkzeug.wrappers import Request, Response
 
@@ -49,8 +50,12 @@ def main():
     args = parser.parse_args()
     with open(args.credentials_file, encoding="utf-8") as source:
         credentials = json.load(source)
-    from app import app
+    from app import app, cached_scan
+    import alerts
     from waitress import serve
+
+    if alerts.alerts_configured() and os.getenv("DISABLE_BACKGROUND_POLLER") != "1":
+        alerts.start_background_poller(cached_scan)
 
     application = PrivatePreview(app, credentials.get("username"), credentials.get("password"))
     # Only the authenticated entry point is tunneled. Keep the origin on loopback.

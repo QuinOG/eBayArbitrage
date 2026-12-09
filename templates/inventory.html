@@ -1,204 +1,191 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Inventory &amp; Build Planner | PC Deal Desk</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/theme.js"></script>
-  <link rel="icon" href="/static/fv.png">
+  <title>Inventory | PC Deal Desk</title>
+{% include "_head.html" %}
 </head>
 <body>
-  <header class="site-header">
-    <div class="header-top">
-      <a class="title" href="/">
-        <span class="brand-badge" aria-hidden="true">
-          <svg class="mark" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-            <path d="M3 3h7.2l6.8 6.8-7.2 7.2L3 10.2z" stroke-linejoin="round"/>
-            <circle cx="7" cy="7" r="1.3" fill="currentColor" stroke="none"/>
-          </svg>
-        </span>
-        PC Deal Desk
-      </a>
-      <nav aria-label="Main navigation">
-        <a href="/">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
-          Deal desk
-        </a>
-        <a href="/scanner">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 17 7"/><circle cx="12" cy="12" r="2"/></svg>
-          Scanner
-        </a>
-        <a href="/evaluate">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><path d="m16 16 2 2 4-4"/></svg>
-          Evaluator
-        </a>
-        <a href="/inventory" aria-current="page">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-          Inventory
-        </a>
-        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light">
-          <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.99 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.78 9.79z"/></svg>
-        </button>
-      </nav>
-    </div>
-  </header>
+{% set active = 'inventory' %}
+{% include "_header.html" %}
 
   <main class="page inv-page">
-    <section class="hero">
-      <div class="hero-top-row">
-        <div class="hero-text">
-          <span class="saas-pill"><span class="pill-dot" aria-hidden="true"></span>Personal shelf &amp; local-flip build planner</span>
-          <h1>Inventory &amp; <span class="n">build planner</span></h1>
-          <p class="hero-sub">Track parts you already own, generate complete local-flip PC builds around them, and match live eBay listings that fill your missing slots.</p>
-        </div>
-        <div class="hero-meta-col">
-          <button type="button" id="match-scan">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 17 7"/></svg>
-            Match against eBay scan
-          </button>
-          <p id="inv-status" class="eyebrow"></p>
-        </div>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Inventory</h1>
+        <p class="page-meta"><span>Parts you own, builds they can become, and what you sold.</span> <span id="inv-status" class="status-line" role="status" aria-live="polite"></span></p>
       </div>
-      <div class="kpi-strip" aria-label="Inventory metrics">
-        <div class="kpi-card">
-          <span class="kpi-label">Parts on shelf</span>
-          <strong class="kpi-value" id="inv-units">0</strong>
-        </div>
-        <div class="kpi-card is-accent">
-          <span class="kpi-label">RAM pool</span>
-          <strong class="kpi-value" id="inv-ram">0 GB</strong>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">Cost basis</span>
-          <strong class="kpi-value" id="inv-cost">$0.00</strong>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">Suggested builds</span>
-          <strong class="kpi-value" id="inv-builds-count">0</strong>
-        </div>
+      <div class="page-actions">
+        <button type="button" id="match-scan" class="btn">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          Match against eBay scan
+        </button>
+        <button type="button" id="add-part" class="btn btn-primary">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add part
+        </button>
       </div>
-    </section>
-
-    <div class="inv-grid">
-      <section class="panel inv-panel">
-        <div class="panel-head">
-          <h2>Add a part to inventory</h2>
-          <span class="eyebrow">Auto-detects DDR4/DDR5 &amp; socket</span>
-        </div>
-        <form id="inv-form" class="inv-form">
-          <div class="inv-row two">
-            <label>Category
-              <select id="inv-category">
-                <option value="ram">RAM</option>
-                <option value="cpu">CPU</option>
-                <option value="mobo">Motherboard</option>
-                <option value="gpu">GPU</option>
-                <option value="storage">Storage</option>
-                <option value="psu">PSU</option>
-                <option value="case">Case</option>
-                <option value="cooler">Cooler</option>
-              </select>
-            </label>
-            <label>Quantity (sticks / units)
-              <input id="inv-qty" type="number" min="1" max="999" value="1" required>
-            </label>
-          </div>
-          <label>Part name / model
-            <input id="inv-name" type="text" placeholder="e.g. DDR4 3200 16GB Stick, Ryzen 5 5600, RTX 3060 12GB" required>
-          </label>
-          <div class="inv-row three">
-            <label>Unit cost paid ($)
-              <input id="inv-unit-cost" type="number" min="0" step="0.01" value="0">
-            </label>
-            <label>Capacity per stick (GB)
-              <input id="inv-cap" type="number" min="1" placeholder="Optional">
-            </label>
-            <label>Platform / RAM type
-              <input id="inv-platform" type="text" placeholder="Auto (AM4, DDR4...)">
-            </label>
-          </div>
-          <label>Notes
-            <input id="inv-notes" type="text" placeholder="Optional condition, brand, or kit notes">
-          </label>
-          <div class="inv-actions">
-            <button type="submit" class="inv-primary">Add to inventory</button>
-            <p id="inv-error" class="error"></p>
-          </div>
-        </form>
-      </section>
-
-      <section class="panel inv-panel">
-        <div class="panel-head">
-          <h2>Your shelf</h2>
-          <span class="eyebrow" id="inv-shelf-meta">0 items</span>
-        </div>
-        <div id="inv-list" class="inv-list"></div>
-      </section>
     </div>
 
-    <section class="panel inv-panel">
-      <div class="panel-head">
-        <h2>Suggested local-flip PC builds</h2>
-        <span class="eyebrow">Built around what you already own</span>
+    <div class="metrics" aria-label="Inventory metrics">
+      <div class="metric">
+        <span class="metric-label">Parts on shelf</span>
+        <strong class="metric-value" id="inv-units">0</strong>
+        <span class="metric-note" id="inv-ram">No RAM</span>
       </div>
-      <div id="builds-list" class="builds-grid"></div>
+      <div class="metric">
+        <span class="metric-label">Cost basis</span>
+        <strong class="metric-value" id="inv-cost">$0.00</strong>
+        <span class="metric-note" id="inv-shelf-meta">0 lines</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Best build margin</span>
+        <strong class="metric-value" id="inv-potential">—</strong>
+        <span class="metric-note" id="inv-builds-count">No suggested builds</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Realized profit</span>
+        <strong class="metric-value" id="inv-realized">$0.00</strong>
+        <span class="metric-note" id="ledger-meta">0 sold</span>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Inventory sections">
+      <button type="button" role="tab" id="tab-parts" aria-controls="panel-parts" aria-selected="true">Parts <span class="tab-count" id="count-parts">0</span></button>
+      <button type="button" role="tab" id="tab-builds" aria-controls="panel-builds" aria-selected="false" tabindex="-1">Suggested builds <span class="tab-count" id="count-builds">0</span></button>
+      <button type="button" role="tab" id="tab-matches" aria-controls="panel-matches" aria-selected="false" tabindex="-1">eBay matches <span class="tab-count" id="count-matches">—</span></button>
+      <button type="button" role="tab" id="tab-ledger" aria-controls="panel-ledger" aria-selected="false" tabindex="-1">Completed builds <span class="tab-count" id="count-ledger">0</span></button>
+    </div>
+
+    <section id="panel-parts" class="tab-panel" role="tabpanel" aria-labelledby="tab-parts">
+      <div class="panel-toolbar">
+        <label class="search-field">
+          <span class="visually-hidden">Search parts</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="inv-search" placeholder="Search parts">
+        </label>
+        <div class="cat-filter" id="cat-filter" role="group" aria-label="Category"></div>
+      </div>
+      <div id="inv-list"></div>
     </section>
 
-    <section class="panel inv-panel">
-      <div class="panel-head">
-        <h2>Recommended eBay purchases for your shelf</h2>
-        <span class="eyebrow" id="purchases-meta">Click "Match against eBay scan" to cross-reference live deals</span>
-      </div>
-      <div id="purchases-list" class="purchases-grid"></div>
+    <section id="panel-builds" class="tab-panel" role="tabpanel" aria-labelledby="tab-builds" hidden>
+      <div class="panel-toolbar"><p class="eyebrow">Complete PCs you could build around parts you already own.</p></div>
+      <div id="builds-list"></div>
     </section>
 
-    <section class="panel inv-panel">
-      <div class="panel-head">
-        <h2>Build &amp; local flip ledger</h2>
-        <span class="eyebrow" id="ledger-meta">0 flips · $0.00 realized profit</span>
+    <section id="panel-matches" class="tab-panel" role="tabpanel" aria-labelledby="tab-matches" hidden>
+      <div class="panel-toolbar"><p class="eyebrow" id="purchases-meta">Match against the latest eBay scan to find listings that fill your missing slots.</p></div>
+      <div id="purchases-list"></div>
+    </section>
+
+    <section id="panel-ledger" class="tab-panel" role="tabpanel" aria-labelledby="tab-ledger" hidden>
+      <div class="panel-toolbar">
+        <p class="eyebrow" id="ledger-summary">No builds logged yet.</p>
+        <button type="button" id="log-build" class="btn">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Log build
+        </button>
       </div>
-      <form id="ledger-form" class="inv-form">
-        <div class="inv-row three">
-          <label>Build name
-            <input id="bld-name" type="text" placeholder="e.g. Ryzen 5 5600 + RTX 3060 32GB" required>
-          </label>
-          <label>Status
-            <select id="bld-status">
-              <option value="building">Building</option>
-              <option value="listed">Listed locally</option>
-              <option value="sold">Sold</option>
-            </select>
-          </label>
-          <label>Parts summary
-            <input id="bld-parts" type="text" placeholder="e.g. 2x16GB DDR4, B550, 1TB NVMe">
-          </label>
-        </div>
-        <div class="inv-row three">
-          <label>Parts cost ($)
-            <input id="bld-parts-cost" type="number" min="0" step="0.01" value="0">
-          </label>
-          <label>Case / PSU / SSD / misc ($)
-            <input id="bld-extra-cost" type="number" min="0" step="0.01" value="0">
-          </label>
-          <label>Local cash sale price ($)
-            <input id="bld-sale-price" type="number" min="0" step="0.01" value="0">
-          </label>
-        </div>
-        <div class="inv-actions">
-          <button type="submit" class="inv-primary">Log build</button>
-          <p id="ledger-error" class="error"></p>
-        </div>
-      </form>
-      <div id="ledger-list" class="inv-list"></div>
+      <div id="ledger-list"></div>
     </section>
   </main>
 
-  <footer>Inventory is stored locally in data/inventory.json. Active BIN pricing uses a strict 15% discount below clean used Buy-It-Now floors.</footer>
+  <dialog id="part-drawer" class="drawer" aria-labelledby="part-drawer-title">
+    <div class="drawer-head">
+      <h2 id="part-drawer-title">Add part</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close aria-label="Close">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="inv-form" class="inv-form">
+      <div class="drawer-body">
+        <label>Part name or model
+          <input id="inv-name" type="text" placeholder="DDR4 3200 16GB stick, Ryzen 5 5600, RTX 3060 12GB" required>
+        </label>
+        <div class="inv-row two">
+          <label>Category
+            <select id="inv-category">
+              <option value="ram">RAM</option>
+              <option value="cpu">CPU</option>
+              <option value="mobo">Motherboard</option>
+              <option value="gpu">GPU</option>
+              <option value="storage">Storage</option>
+              <option value="psu">PSU</option>
+              <option value="case">Case</option>
+              <option value="cooler">Cooler</option>
+            </select>
+          </label>
+          <label>Quantity
+            <input id="inv-qty" type="number" min="1" max="999" value="1" required>
+          </label>
+        </div>
+        <div class="inv-row two">
+          <label>Unit cost paid, USD
+            <input id="inv-unit-cost" type="number" min="0" step="0.01" value="0">
+          </label>
+          <label>Capacity per stick, GB
+            <input id="inv-cap" type="number" min="1" placeholder="Optional">
+          </label>
+        </div>
+        <label>Platform or RAM type <span class="hint">Detected from the name when blank</span>
+          <input id="inv-platform" type="text" placeholder="AM4, LGA1700, DDR4">
+        </label>
+        <label>Notes
+          <input id="inv-notes" type="text" placeholder="Condition, brand or kit details">
+        </label>
+      </div>
+      <div class="drawer-foot">
+        <p id="inv-error" class="error" role="alert"></p>
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" id="inv-submit" class="btn btn-primary">Add to inventory</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="build-drawer" class="drawer" aria-labelledby="build-drawer-title">
+    <div class="drawer-head">
+      <h2 id="build-drawer-title">Log build</h2>
+      <button type="button" class="btn btn-ghost btn-icon" data-close aria-label="Close">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="ledger-form" class="inv-form">
+      <div class="drawer-body">
+        <label>Build name
+          <input id="bld-name" type="text" placeholder="Ryzen 5 5600 + RTX 3060, 32GB" required>
+        </label>
+        <label>Status
+          <select id="bld-status">
+            <option value="building">Building</option>
+            <option value="listed">Listed locally</option>
+            <option value="sold">Sold</option>
+          </select>
+        </label>
+        <label>Parts summary
+          <input id="bld-parts" type="text" placeholder="2x16GB DDR4, B550, 1TB NVMe">
+        </label>
+        <div class="inv-row two">
+          <label>Parts cost, USD
+            <input id="bld-parts-cost" type="number" min="0" step="0.01" value="0">
+          </label>
+          <label>Case, PSU, SSD and misc, USD
+            <input id="bld-extra-cost" type="number" min="0" step="0.01" value="0">
+          </label>
+        </div>
+        <label>Local cash sale price, USD
+          <input id="bld-sale-price" type="number" min="0" step="0.01" value="0">
+        </label>
+      </div>
+      <div class="drawer-foot">
+        <p id="ledger-error" class="error" role="alert"></p>
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" id="bld-submit" class="btn btn-primary">Log build</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer>Inventory is stored in data/inventory.json. Build budgets use active Buy-It-Now floors with a 15% discount.</footer>
+  <script src="/static/parts.js"></script>
   <script src="/static/inventory.js"></script>
 </body>
 </html>

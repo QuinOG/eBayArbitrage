@@ -64,7 +64,7 @@ MOBILE_CPU = re.compile(r"\d(?:U|H|HQ|HS|HX|Y)$")  # "Core i5-8265U", "Ryzen 5 5
 # Desktop titles mix many parts, which confuses the RAM and board extractors.
 # These remove text that belongs to other parts before we look for RAM or a board.
 GPU_MEMORY = re.compile(r"(\b(?:rtx|gtx|gt|rx|arc|quadro)\s*-?\s*[a-z]?\d{3,4}(?:\s*(?:ti|super|xtx|xt|gre))*)"
-                        r"\s*(?:\d|1[0-2]|16|20|24|32(?=\s*gb\s*gddr))\s*gb\b", re.IGNORECASE)
+                        r"\s*(?:\d|1[0-2]|16|20|24|32(?=\s*gb\s*gddr))\s*gb\b(?!\s*(?:ddr[345]|ram|memory|sodimm|dimm)\b)", re.IGNORECASE)
 BANDWIDTH = re.compile(r"\b\d+(?:\.\d+)?\s*gb(?:it)?\s*(?:/\s*s(?:ec)?\b|ps\b)", re.IGNORECASE)
 # "8GB nVIDIA RTX 3070": the GPU's memory written before its name
 GPU_MEMORY_BEFORE = re.compile(r"\b\d{1,2}\s*gb\s+(?=(?:(?:nvidia|amd|geforce|radeon)\s+)*(?:rtx|gtx|gt|rx|arc)\b)",
@@ -593,7 +593,7 @@ def find_extras(listing):
 
 def make_part(part, model, price, quantity=1, source="title"):
     """One row of the parts breakdown. price is a lookup() result, or None for no data."""
-    row = {"part": part, "name": PART_NAMES[part], "model": model, "source": source}
+    row = {"part": part, "name": PART_NAMES[part], "model": model, "quantity": quantity, "source": source}
     if price is None:
         return {**row, "value": 0.0, "sales": 0, "confidence": "none", "kind": "no data", "priced_as": None}
     return {**row, "value": round(price["value"] * quantity, 2), "sales": price["sales"],
@@ -761,6 +761,7 @@ def score_listing(listing, search):
 
 _DEAD_PLATFORM_RE = re.compile(
     r"\b(?:i[3579]-[1-7]\d{3}[a-z]?|pentium|celeron|core\s*2|xeon|epyc|threadripper|"
+    r"ryzen\s*3\s*[123]\d{2}0g?|a320|gt\s*7[13]0|gtx\s*(?:7[56]0|9[56]0)|rx\s*(?:4[678]0|5[56]0)|"
     r"h110|b150|h170|z170|b250|h270|z270|x99|x79|x299|x399|trx40|"
     r"optiplex|elitedesk|prodesk|thinkcentre|alienware|aurora|m32cd|supermicro)\b",
     re.IGNORECASE,
@@ -794,6 +795,10 @@ def apply_mobo_build_cap(parts, flags, force=False):
     mobo = next((p for p in parts if p.get("part") == "mobo" and p.get("value", 0) > 0), None)
     if not mobo:
         return False
+    # Make cap calculation idempotent across Stage-2 repricing passes.
+    flags[:] = [f for f in flags if not f.startswith("Motherboard build value capped at ")]
+    if "raw_value" in mobo and mobo.get("kind") != "active_bin":
+        mobo["value"] = mobo.pop("raw_value")
     cpu = next((p for p in parts if p.get("part") == "cpu" and p.get("value", 0) > 0), None)
     cap = config.MOBO_MAX_BUILD_VALUE
     reason = f"local-build ceiling ${config.MOBO_MAX_BUILD_VALUE:.0f}"
@@ -831,7 +836,7 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
 
     # Low when any price is thin, a required part is missing, or a flag means the profit is a guess.
     low = not parts or bool(missing) or risky or any(p["confidence"] != "high" for p in parts)
-    return {
+    result = {
         **listing,
         "search": search["name"],
         "shipping_unknown": shipping_unknown,
@@ -848,6 +853,13 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
         "flip_note": flip_note,
         "flags": flags,
     }
+    import local_flip
+    lf = local_flip.estimate_local_flip(result, parts, extras=extras)
+    result["local_flip"] = lf
+    result["local_profit"] = lf["local_profit"]
+    result["local_roi_pct"] = lf["local_roi_pct"]
+    result["is_local_deal"] = lf["is_local_deal"]
+    return result
 
 
 def ddr3_combo(listing):
@@ -865,8 +877,8 @@ def ddr3_combo(listing):
     return False
 
 
-def scan_all(reports=None, previous_listings=None):
-    """Run every search in config.SEARCHES. Returns (scored listings sorted by profit, error messages).
+def scan_all(reports=None, previous_listings=None, searches=None):
+    """Run every search in searches (default config.SEARCHES). Returns (scored listings sorted by profit, error messages).
     When previous_listings is provided, unchanged active listings (same search, item_id, price,
     shipping) reuse their cached scored record instead of re-fetching details and re-scoring,
     while ended/sold listings that no longer appear in active search results are dropped."""
@@ -881,12 +893,20 @@ def scan_all(reports=None, previous_listings=None):
 
     scored, errors = [], []
     reports = reports if reports is not None else []
-    for search in config.SEARCHES:
+    active_searches = config.SEARCHES if searches is None else searches
+    for search in active_searches:
         report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0, "reused": 0}
         reports.append(report)
         try:
-            listings = search_listings(search["category_id"], age_hours=search.get("age_hours"),
-                                       paginate=search.get("paginate", False), report=report)
+            kwargs = {
+                "age_hours": search.get("age_hours"),
+                "paginate": search.get("paginate", False),
+                "report": report,
+            }
+            for opt in ("q", "min_price", "max_price", "limit"):
+                if search.get(opt) is not None:
+                    kwargs[opt] = search[opt]
+            listings = search_listings(search["category_id"], **kwargs)
         except Exception as e:
             errors.append(f"{search['name']} search failed: {e}")
             continue
@@ -908,7 +928,8 @@ def scan_all(reports=None, previous_listings=None):
                     and prev.get("price") == listing.get("price")
                     and prev.get("shipping") == (listing.get("shipping") or 0.0)
                     and prev.get("title") == listing.get("title")):
-                reused = {**prev, "post_date": listing.get("post_date", prev.get("post_date", ""))}
+                reused = {**prev, "post_date": listing.get("post_date", prev.get("post_date", "")),
+                          "image_url": listing.get("image_url") or prev.get("image_url", "")}
                 scored.append(reused)
                 report["reused"] += 1
             else:
@@ -931,20 +952,25 @@ def scan_all(reports=None, previous_listings=None):
             scored.append(result)
     save_details_cache()
     scored.sort(key=lambda d: d["profit"], reverse=True)
-    # Stage 2: strict active BIN verification for candidate deals so 1-sold outliers
-    # and stale chipset averages are capped against real current Buy-It-Now floors.
+    # Stage 2: strict active BIN verification for candidate deals and unseen modern parts
+    # so 1-sold outliers, stale chipset averages, and inflated RAM rows are capped against
+    # real current Buy-It-Now floors.
     if config.ACTIVE_BIN_ENABLED:
         import active_bin
         if active_bin._can_call_live_ebay():
             to_verify = []
             seen_models = set()
             for item in scored:
-                if item["profit"] < 0:
-                    break
+                has_unpriced = item.get("flip_ready") and any(
+                    p.get("kind") == "no data" and p.get("part") in ("mobo", "cpu", "gpu", "ram")
+                    for p in item.get("parts") or []
+                )
+                if item["profit"] < 0 and not has_unpriced:
+                    continue
                 for p in item["parts"]:
                     key = (p["part"], p["model"])
-                    if p["part"] in ("mobo", "cpu", "gpu") and key not in seen_models and "unknown" not in p["model"]:
-                        if active_bin.get_cached(p["part"], p["model"]) is None:
+                    if p["part"] in ("mobo", "cpu", "gpu", "ram") and key not in seen_models and "unknown" not in p["model"]:
+                        if not active_bin.is_cached_or_missed(p["part"], p["model"]):
                             seen_models.add(key)
                             to_verify.append(key)
                             if len(to_verify) >= config.ACTIVE_BIN_MAX_LIVE_PER_SCAN:
@@ -954,29 +980,50 @@ def scan_all(reports=None, previous_listings=None):
             if to_verify:
                 with ThreadPoolExecutor(max_workers=4) as pool:
                     list(pool.map(lambda k: active_bin.fetch_active_bin(k[0], k[1]), to_verify))
-                # Re-score candidate listings whose parts now have fresh active BIN caps.
-                for idx, item in enumerate(scored):
-                    if item["profit"] < 0:
-                        break
+                # Re-score listings whose parts now have fresh active BIN caps or values.
+                for item in scored:
                     updated = False
                     for p in item["parts"]:
                         new_price = lookup(p["part"], p["model"])
-                        if new_price and new_price["kind"] == "active_bin" and new_price["value"] != p["value"]:
-                            p["value"] = round(new_price["value"] * p.get("quantity", 1), 2)
-                            p["sales"] = new_price["sales"]
-                            p["confidence"] = new_price["confidence"]
-                            p["kind"] = "active_bin"
-                            p["priced_as"] = new_price["priced_as"]
-                            updated = True
+                        if new_price and new_price["kind"] == "active_bin":
+                            qty = max(1, int(p.get("quantity") or 1))
+                            new_val = round(new_price["value"] * qty, 2)
+                            if new_val != p["value"] or p.get("kind") != "active_bin":
+                                p.pop("raw_value", None)
+                                p["value"] = new_val
+                                p["sales"] = new_price["sales"]
+                                p["confidence"] = new_price["confidence"]
+                                p["kind"] = "active_bin"
+                                p["priced_as"] = new_price["priced_as"]
+                                updated = True
                     if updated:
                         apply_mobo_build_cap(item["parts"], item["flags"])
                         parts_value = round(sum(p["value"] for p in item["parts"]), 2)
-                        total_cost = item["price"] + item["shipping"] + item["tax"]
+                        total_cost = round(item["price"] + item["shipping"] + item["tax"], 2)
                         item["parts_value"] = parts_value
                         item["profit"] = round(parts_value - total_cost, 2)
                         item["margin"] = round(item["profit"] / parts_value * 100) if parts_value > 0 else 0
+                        item["is_deal"] = item["profit"] >= config.MIN_PROFIT
+                        has_risk_flag = any(
+                            "unknown" in f.lower() or "damaged" in f.lower() or "not working" in f.lower()
+                            or "untested" in f.lower() or "lot of" in f.lower() or "unavailable" in f.lower()
+                            for f in item.get("flags") or []
+                        )
+                        low = (
+                            not item["parts"]
+                            or bool(item.get("missing"))
+                            or bool(item.get("shipping_unknown"))
+                            or has_risk_flag
+                            or any(p["confidence"] != "high" for p in item["parts"])
+                        )
+                        item["confidence"] = "low" if low else "high"
                 scored.sort(key=lambda d: d["profit"], reverse=True)
     return scored, errors
+
+
+def scan_fast_lane(reports=None, previous_listings=None):
+    """Quick 1-2 minute snipe scan over config.FAST_LANE_SEARCHES (no slow detail calls)."""
+    return scan_all(reports=reports, previous_listings=previous_listings, searches=config.FAST_LANE_SEARCHES)
 
 
 def print_deal(d):

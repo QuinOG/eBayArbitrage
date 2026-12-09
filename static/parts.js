@@ -207,5 +207,52 @@ window.Parts = (function () {
         </div>`).join("") + `</div>`;
   }
 
-  return { items, money, esc, safeUrl, spread, stamp };
+  // Line icons for each component type, drawn on a 24px grid.
+  const ICONS = {
+    cpu: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/><path d="M9.5 2.5V6M14.5 2.5V6M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+    gpu: '<rect x="2" y="5" width="20" height="12" rx="1.8"/><circle cx="8" cy="11" r="3.2"/><circle cx="16" cy="11" r="3.2"/><path d="M6 17v2.5h8V17"/>',
+    ram: '<path d="M2.5 7.5h19v8h-19z"/><path d="M5.5 10h2.5v3H5.5zM10.75 10h2.5v3h-2.5zM16 10h2.5v3H16z"/><path d="M4.5 15.5v2M7 15.5v2M9.5 15.5v2M14.5 15.5v2M17 15.5v2M19.5 15.5v2"/>',
+    mobo: '<rect x="3" y="3" width="18" height="18" rx="1.8"/><rect x="6.5" y="6.5" width="6" height="6" rx=".6"/><path d="M15.5 6v7M18 6v7M6.5 16h11M6.5 18.5h6"/>',
+    storage: '<rect x="2.5" y="8" width="19" height="8" rx="1.2"/><path d="M5.5 10.5h5v3h-5z"/><path d="M13.5 12h3"/><circle cx="19" cy="12" r=".9"/>',
+    psu: '<rect x="2.5" y="5" width="19" height="14" rx="1.8"/><circle cx="10" cy="12" r="4.2"/><path d="M10 7.8v8.4M5.8 12h8.4"/><path d="M17.5 9h1.5M17.5 12h1.5M17.5 15h1.5"/>',
+    case: '<rect x="6" y="2.5" width="12" height="19" rx="1.8"/><circle cx="12" cy="15" r="3"/><path d="M9 6.5h6M9 9h6"/>',
+    cooler: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.6"/><path d="M12 10.4c-.6-3 1-5.6 3.2-5.2 1.9.4.6 3.6-1.9 5.4M13.5 12.8c2.9 1 4.3 3.7 2.8 5.3-1.3 1.4-3.6-1.2-4-4.2M10.6 12.9c-2.3 2-5.4 2-6-.1-.5-1.9 2.9-2.3 5.6-1.2"/>',
+    pc: '<rect x="6" y="2.5" width="12" height="19" rx="1.8"/><circle cx="12" cy="15" r="3"/><path d="M9 6.5h6M9 9h6"/>',
+    box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
+    build: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  };
+
+  // Which icon a listing or part should use: by part category, part name or scanner search.
+  const ALIASES = {
+    motherboard: "mobo", board: "mobo", combo: "mobo", "graphics card": "gpu", memory: "ram",
+    desktop: "pc", "gaming pc": "pc", ssd: "storage", hdd: "storage", nvme: "storage", "power supply": "psu",
+  };
+
+  function iconKey(kind) {
+    const k = String(kind || "").toLowerCase().trim();
+    if (ICONS[k]) return k;
+    if (ALIASES[k]) return ALIASES[k];
+    for (const key of ["gpu", "cpu", "ram", "combo", "desktop"]) if (k.includes(key)) return ALIASES[key] || key;
+    return "pc";
+  }
+
+  function icon(kind, cls = "ui-icon") {
+    return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[iconKey(kind)]}</svg>`;
+  }
+
+  // A small empty state: a component drawing, a heading, a line of help and an optional action.
+  function empty(kind, title, text, action = "") {
+    return `<div class="empty"><span class="empty-art">${icon(kind)}</span><strong>${esc(title)}</strong>` +
+      `${text ? `<span>${esc(text)}</span>` : ""}${action}</div>`;
+  }
+
+  // An https image URL from eBay, sized for a card. Anything else gives "".
+  function imageUrl(url, size = 500) {
+    const s = url == null ? "" : String(url).trim();
+    if (!/^https:\/\//i.test(s)) return "";
+    return esc(s.replace(/\/s-l\d+\.(jpg|jpeg|png|webp)/i, `/s-l${size}.$1`));
+  }
+
+  return { items, money, esc, safeUrl, spread, stamp, icon, empty, imageUrl };
 })();

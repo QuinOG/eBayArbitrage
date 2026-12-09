@@ -1,6 +1,6 @@
 document.addEventListener("DOMContentLoaded", async function () {
   const $ = id => document.getElementById(id);
-  const { esc, money, safeUrl, spread, stamp } = window.Parts;
+  const { esc, money, safeUrl, icon, empty, imageUrl } = window.Parts;
   const loadingScreen = $("loading");
   const hero = $("hero");
   const overview = $("overview");
@@ -8,6 +8,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   const tip = $("chart-tip");
   const container = $("deals-container");
   const dealsCount = $("deals-count");
+  const resultsHead = $("results-head");
   const summary = $("summary");
   const errorsBox = $("errors");
   const searchFilters = $("search-filters");
@@ -23,6 +24,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   let pool = [];          // listings in the chart: checked searches, after "hide low confidence"
   let scannedAt = new Date();
   let firstRender = true;
+  let view = "grid";
+  try { if (localStorage.getItem("scanner-view") === "table") view = "table"; } catch { /* storage blocked */ }
 
   // A cost line: "-$60.00", or "$0.00" when there is nothing to subtract.
   const cost = n => (n ? money(-n) : money(0));
@@ -41,7 +44,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   const isDeal = d => d.profit >= dealMin();
 
   // ------------------------------------------------------------------
-  // Receipts
+  // Listing cards and table rows
   // ------------------------------------------------------------------
 
   function line(label, value, cls = "", sw = "") {
@@ -70,51 +73,144 @@ document.addEventListener("DOMContentLoaded", async function () {
       </li>`;
   }
 
+  const signed = n => (n > 0 ? "+" : "") + money(n);
+  const roi = d => (allIn(d) > 0 ? `${Math.round((d.profit / allIn(d)) * 100)}%` : "—");
+
+  // Profit tone: a confident gain is the only emerald number. A thin-comp estimate drops to
+  // secondary text with an approximate sign, so a large guess never outshouts a solid deal.
+  function profitView(d) {
+    const low = d.confidence === "low";
+    if (d.profit < 0) return { cls: "is-loss", text: money(d.profit) };
+    if (low) return { cls: "is-speculative", text: "≈ " + signed(d.profit) };
+    return { cls: isDeal(d) ? "is-gain" : "is-flat", text: signed(d.profit) };
+  }
+
+  function confidence(d) {
+    return d.confidence === "low"
+      ? `<span class="confidence low" title="Thin comparable sales, a missing part or a listing risk">Low confidence</span>`
+      : `<span class="confidence" title="Every part priced from solid comparable data">High confidence</span>`;
+  }
+
+  function media(d, size, cls) {
+    const src = imageUrl(d.image_url, size);
+    return src
+      ? `<img src="${src}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+      : `<span class="${cls}">${icon(d.search)}</span>`;
+  }
+
+  function cardClasses(d) {
+    return [isDeal(d) ? "deal-card" : "no-deal-card", d.confidence === "low" ? "low-card" : "", d.profit < 0 ? "loss" : ""].join(" ");
+  }
+
+  function triageButtons(d) {
+    const hidden = isListingHidden(d);
+    return `
+      <button type="button" class="card-triage-btn bought-btn btn-icon" data-key="${d._key}" aria-label="Bought" title="Bought: move its parts into Inventory">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+      </button>
+      <button type="button" class="card-triage-btn dismiss-btn btn-icon" data-key="${d._key}" aria-label="${hidden ? "Restore" : "Dismiss"}" title="${hidden ? "Restore" : "Dismiss"}">
+        ${hidden
+          ? `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`
+          : `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`}
+      </button>`;
+  }
+
   function createCard(d) {
     const wrap = document.createElement("div");
     wrap.className = "receipt-wrap";
     const low = d.confidence === "low";
-    const cls = ["receipt", isDeal(d) ? "deal-card" : "no-deal-card", low ? "low-card" : "", d.profit < 0 ? "loss" : ""].join(" ");
     const parts = d.parts.length
       ? d.parts.map(partLine).join("")
       : `<li class="part"><span class="l-name unknown">No parts identified</span></li>`;
-    // Notes stay folded so the receipts are quick to scan. A low-confidence deal opens them.
+    // Notes stay folded so cards are quick to scan. A low-confidence deal opens them.
     const flags = d.flags.length
       ? `<details class="notes"${low && isDeal(d) ? " open" : ""}>
            <summary>${d.flags.length} ${d.flags.length === 1 ? "note" : "notes"}</summary>
            <ul class="flags">${d.flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
          </details>`
       : "";
-    const meta = [d.search, d.condition, d.post_date].filter(Boolean).map(esc).join(" · ");
+    const meta = [d.condition, d.post_date].filter(Boolean).map(esc).join(" · ");
     const margin = d.parts_value > 0 ? `${Math.round((d.profit / d.parts_value) * 100)}%` : "none";
+    const p = profitView(d);
+    const url = safeUrl(d.listing_url);
+    const lf = d.local_flip && d.local_flip.applicable ? d.local_flip : null;
+    const invReasons = Array.isArray(d.inventory_reasons) && d.inventory_reasons.length ? d.inventory_reasons : null;
+    const invHtml = invReasons
+      ? `<p class="r-meta" style="color:var(--good,#10b981);font-weight:600;margin:4px 0 0;">${d.completes_build ? "Completes build: " : "Inventory match: "}${esc(invReasons.join(" · "))}</p>`
+      : "";
+    const flipHtml = lf
+      ? `<p class="r-meta" style="margin:6px 0 0;">Local PC flip (${esc(lf.target_platform || "PC")} + ${esc(lf.target_gpu || "GPU")}): <strong class="${lf.local_profit >= 120 ? "good" : ""}">${signed(lf.local_profit)}</strong> (Sale ${money(lf.est_local_sale)} · Max BIN ${money(lf.max_buy_price)} · Offer ${money(lf.max_offer_price)})</p>`
+      : "";
 
     wrap.innerHTML = `
-      <article class="${cls}" id="deal-${d._key}" data-key="${d._key}">
-        <div class="r-head">
-          ${stamp(d.profit, dealMin(), d.confidence === "low")}
+      <article class="deal receipt ${cardClasses(d)}" id="deal-${d._key}" data-key="${d._key}">
+        <a class="deal-media" href="${url}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">
+          ${media(d, 500, "placeholder")}
+          <span class="media-tag">${esc(d.search)}</span>
+        </a>
+        <div class="deal-body">
           <p class="r-meta">${meta}</p>
-          <h2><a href="${safeUrl(d.listing_url)}" target="_blank" rel="noopener">${esc(d.title)}</a></h2>
-        </div>
-        <div class="spread" aria-hidden="true">${spread(d.parts_value, d.price, d.shipping, d.tax, d.profit)}</div>
-        <ul class="lines">
-          ${parts}
-          ${line("Parts value", money(d.parts_value), "sub")}
-          ${line("Price", cost(d.price), "", "price")}
-          ${line("Shipping", cost(d.shipping), "", "shipping")}
-          ${line("Sales tax", cost(d.tax), "", "tax")}
-          ${line("Profit", money(d.profit), "total", "profit")}
-          ${line("Margin", margin, "margin")}
-        </ul>
-        ${flags}
-        <div class="card-actions">
-          <button type="button" class="open-desk" data-key="${d._key}">Review in deal desk</button>
-          <div class="card-triage-row">
-            <button type="button" class="card-triage-btn bought-btn" data-key="${d._key}" title="Move parts into /inventory">Bought</button>
-            <button type="button" class="card-triage-btn dismiss-btn" data-key="${d._key}">${isListingHidden(d) ? "Restore" : "Dismiss"}</button>
+          <h2><a href="${url}" target="_blank" rel="noopener">${esc(d.title)}</a></h2>
+          ${invHtml}
+          ${flipHtml}
+          <div class="deal-profit">
+            <div>
+              <span class="profit-label">Est. net profit</span>
+              <strong class="profit-value ${p.cls}">${p.text}</strong>
+            </div>
+            ${confidence(d)}
+          </div>
+          <dl class="deal-figures">
+            <div><dt>Cost</dt><dd title="Price ${money(d.price)} + shipping ${money(d.shipping)} + tax ${money(d.tax)}">${money(allIn(d))}</dd></div>
+            <div><dt>Est. resale</dt><dd>${money(d.parts_value)}</dd></div>
+            <div><dt>ROI</dt><dd>${roi(d)}</dd></div>
+          </dl>
+          <div class="deal-folds">
+            <details class="breakdown">
+              <summary>Breakdown</summary>
+              <ul class="lines">
+                ${parts}
+                ${line("Parts value", money(d.parts_value), "sub")}
+                ${line("Price", cost(d.price), "", "price")}
+                ${line("Shipping", cost(d.shipping), "", "shipping")}
+                ${line("Sales tax", cost(d.tax), "", "tax")}
+                ${line("Profit", money(d.profit), "total", "profit")}
+                ${line("Margin", margin, "margin")}
+              </ul>
+            </details>
+            ${flags}
+          </div>
+          <div class="card-actions">
+            <button type="button" class="open-desk" data-key="${d._key}">Review in deal desk</button>
+            ${triageButtons(d)}
           </div>
         </div>
       </article>`;
     return wrap;
+  }
+
+  function createRow(d) {
+    const p = profitView(d);
+    const url = safeUrl(d.listing_url);
+    const meta = [d.search, d.condition, d.post_date].filter(Boolean).map(esc).join(" · ");
+    const notes = d.flags.length ? ` · ${d.flags.length} ${d.flags.length === 1 ? "note" : "notes"}` : "";
+    return `
+      <tr class="deal-row ${cardClasses(d)}" id="deal-${d._key}" data-key="${d._key}">
+        <td class="thumb"><span class="thumb-box">${media(d, 140, "ph")}</span></td>
+        <td class="t">
+          <a href="${url}" target="_blank" rel="noopener" title="${esc(d.title)}">${esc(d.title)}</a>
+          <p class="r-meta" title="${esc(d.flags.join("\n"))}">${meta}${esc(notes)}</p>
+        </td>
+        <td>${money(allIn(d))}</td>
+        <td>${money(d.parts_value)}</td>
+        <td class="p ${p.cls}">${p.text}</td>
+        <td>${roi(d)}</td>
+        <td>${confidence(d)}</td>
+        <td class="acts"><div>
+          <button type="button" class="open-desk" data-key="${d._key}">Review</button>
+          ${triageButtons(d)}
+        </div></td>
+      </tr>`;
   }
 
   function listingKeyId(d) {
@@ -133,31 +229,95 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   // ------------------------------------------------------------------
-  // Summary: the scan in one sentence
+  // Summary: one line of scan facts and one row of metrics
   // ------------------------------------------------------------------
+  function ago(date) {
+    const mins = Math.round((Date.now() - date.getTime()) / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+    return "on " + date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
+
+  function drawMeta() {
+    $("scan-meta").innerHTML =
+      `<span class="num">${listings.length.toLocaleString()}</span> listings analyzed <span class="sep">·</span> Updated ${ago(scannedAt)}`;
+  }
+  setInterval(drawMeta, 30000);
+
   function drawHero() {
     const dm = dealMin();
     const deals = pool.filter(isDeal);
+    const confident = pool.filter(d => d.confidence !== "low");
     const n = deals.length;
-    const profit = deals.reduce((s, d) => s + d.profit, 0);
     const spend = deals.reduce((s, d) => s + allIn(d), 0);
+    drawMeta();
 
-    const time = scannedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
-    const checked = [...searchFilters.querySelectorAll("input:checked")].map(cb => cb.value);
-    summary.textContent = `Scanned at ${time} · ${checked.join(", ") || "no searches selected"}`;
+    $("kpi-scanned").textContent = pool.length.toLocaleString();
+    $("kpi-scanned-note").textContent = `of ${listings.length.toLocaleString()} scanned, after filters`;
 
-    $("headline").innerHTML =
-      `<span class="n">${n}</span> of <span class="n">${pool.length}</span> listings ${n === 1 ? "clears" : "clear"} <span class="n">$${dm}</span> profit`;
-    $("hero-sub").innerHTML = n
-      ? `Estimated cost <span class="n">${money(spend)}</span> with shipping and tax. Reference spread <span class="n accent">${money(profit)}</span> before resale fees, repairs and pickup. Review a listing in the deal desk before buying.`
-      : `Nothing clears your minimum. Lower it or include more searches.`;
+    $("kpi-clearing-label").textContent = `Clear $${dm} profit`;
+    $("kpi-clearing").textContent = n.toLocaleString();
+    const nHigh = deals.filter(d => d.confidence !== "low").length;
+    $("kpi-clearing-note").textContent = n ? `${nHigh} with high confidence` : "Lower the minimum or add searches";
 
-    const best = pool.length ? Math.max(...pool.map(d => d.profit)) : null;
-    if ($("kpi-scanned")) $("kpi-scanned").textContent = String(pool.length);
-    if ($("kpi-clearing")) $("kpi-clearing").textContent = String(n);
-    if ($("kpi-top")) $("kpi-top").textContent = best === null ? "—" : money(best);
-    if ($("kpi-spend")) $("kpi-spend").textContent = n ? money(spend) : "$0.00";
+    // The headline profit only counts estimates backed by solid comps.
+    const bestSure = confident.length ? Math.max(...confident.map(d => d.profit)) : null;
+    const bestAny = pool.length ? Math.max(...pool.map(d => d.profit)) : null;
+    const top = $("kpi-top");
+    top.textContent = bestSure === null ? "—" : signed(bestSure);
+    top.classList.toggle("is-profit", bestSure !== null && bestSure >= dm);
+    const topNote = $("kpi-top-note");
+    const speculative = bestAny !== null && (bestSure === null || bestAny > bestSure);
+    topNote.textContent = speculative ? `${signed(bestAny)} possible, low-confidence estimate` : bestSure === null ? "No high-confidence listings in view" : "Highest among high-confidence listings";
+    topNote.classList.toggle("is-risk", speculative);
+
+    $("kpi-spend").textContent = money(spend);
   }
+
+  function drawCoverage(data) {
+    const reports = data.coverage || [];
+    const rows = reports.map(r => {
+      const window = r.age_hours === 720 ? "Past 30 days" : `Past ${r.age_hours || 4} hours`;
+      const scope = r.name === "Combo" ? `${r.pages || 0} page${r.pages === 1 ? "" : "s"}` : "Newest page";
+      const notes = [
+        r.excluded_ddr3 ? `${r.excluded_ddr3} DDR3 excluded` : "",
+        r.details_failed ? `${r.details_failed} without details` : "",
+        r.invalid_listings ? `${r.invalid_listings} invalid listings skipped` : "",
+        r.date_unknown ? `${r.date_unknown} dates unverified` : "",
+      ].filter(Boolean).join(", ");
+      return `<tr>
+        <td>${esc(r.name)}</td><td>${window}</td><td>${scope}</td>
+        <td>${(r.fetched || 0).toLocaleString()}</td><td>${(r.analyzed || 0).toLocaleString()}</td><td>${(r.reused || 0).toLocaleString()}</td>
+        <td class="note">${esc(notes) || "—"}</td>
+        <td class="${r.complete ? "ok" : "partial"}">${r.complete ? "search complete" : "partial coverage"}</td>
+      </tr>`;
+    }).join("");
+    $("coverage").innerHTML = reports.length
+      ? `<table><thead><tr><th>Search</th><th>Window</th><th>Scope</th><th>Fetched</th><th>Analyzed</th><th>Cached</th><th class="note">Notes</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`
+      : "No coverage report for this scan.";
+
+    // Surface coverage only when it changes how to read the results: a paginated search
+    // that stopped early, or listings scored without their descriptions.
+    const problems = [];
+    reports.forEach(r => {
+      if (r.name === "Combo" && !r.complete) problems.push(`${r.name} stopped before covering its full window`);
+      if (r.details_failed) problems.push(`${r.details_failed} ${r.name} listing${r.details_failed === 1 ? "" : "s"} scored without descriptions`);
+    });
+    const warning = $("coverage-warning");
+    warning.hidden = !problems.length;
+    warning.innerHTML = problems.length
+      ? `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span>${esc(problems.join(". "))}. Some profits may be missing or overstated.</span>`
+      : "";
+  }
+
+  $("scan-details-toggle").addEventListener("click", e => {
+    const panel = $("scan-details");
+    panel.hidden = !panel.hidden;
+    e.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+    e.currentTarget.textContent = panel.hidden ? "View scan details" : "Hide scan details";
+  });
 
   // ------------------------------------------------------------------
   // Chart: what a listing costs (x) against what its parts sell for (y), on graph paper
@@ -232,7 +392,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     const hidden = g.classList.contains("filtered");
     tip.innerHTML = `
       <div class="tip-title">${esc(d.title)}</div>
-      <div class="tip-figures">${money(d.profit)} profit · ${money(allIn(d))} in · ${money(d.parts_value)} parts</div>
+      <div class="tip-figures">${signed(d.profit)} profit · ${money(allIn(d))} cost · ${money(d.parts_value)} resale${d.confidence === "low" ? " · low confidence" : ""}</div>
       ${hidden ? `<div class="tip-note">Below the minimum, not in the list</div>` : ""}`;
     tip.hidden = false;
     const wrap = chart.getBoundingClientRect();
@@ -276,7 +436,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   // Hovering a receipt lifts its dot in the chart.
   container.addEventListener("mouseover", e => {
-    const card = e.target.closest(".receipt");
+    const card = e.target.closest("[data-key].deal, [data-key].deal-row");
     chart.querySelectorAll(".pt.on").forEach(p => p.classList.remove("on"));
     if (card) chart.querySelector(`.pt[data-key="${card.dataset.key}"]`)?.classList.add("on");
   });
@@ -325,7 +485,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (res.ok) {
         const out = await res.json();
         triageState = out.triage;
-        summary.textContent = `Moved ${(out.added_inventory_ids || []).length} part(s) from "${d.title.slice(0, 48)}" into Inventory.`;
+        summary.textContent = `· Moved ${(out.added_inventory_ids || []).length} part(s) from "${d.title.slice(0, 48)}" into Inventory.`;
         render();
       } else {
         boughtBtn.disabled = false;
@@ -347,6 +507,15 @@ document.addEventListener("DOMContentLoaded", async function () {
 
     const sort = sortSelect.value;
     if (sort === "profit") shown.sort((a, b) => b.profit - a.profit);
+    if (sort === "local_profit") shown.sort((a, b) => (b.local_profit || -9999) - (a.local_profit || -9999));
+    if (sort === "inventory_match") {
+      shown.sort((a, b) => {
+        const am = (a.completes_build ? 2 : (a.inventory_reasons && a.inventory_reasons.length ? 1 : 0));
+        const bm = (b.completes_build ? 2 : (b.inventory_reasons && b.inventory_reasons.length ? 1 : 0));
+        if (bm !== am) return bm - am;
+        return (b.local_profit || b.profit) - (a.local_profit || a.profit);
+      });
+    }
     if (sort === "newest") shown.sort((a, b) => new Date(b.created) - new Date(a.created));
     if (sort === "price_asc") shown.sort((a, b) => a.price - b.price);
 
@@ -355,20 +524,35 @@ document.addEventListener("DOMContentLoaded", async function () {
     drawChart(new Set(shown.map(d => d._key)));
 
     container.innerHTML = "";
-    shown.forEach((d, i) => {
-      const card = createCard(d);
-      if (firstRender && i < 6) { card.classList.add("rise"); card.style.setProperty("--i", i + 1); }
-      container.appendChild(card);
-    });
+    container.classList.toggle("is-table", view === "table");
     if (!shown.length) {
-      container.innerHTML = `<p class="empty">No listings match these filters.</p>`;
+      container.innerHTML = empty("search", "No listings match these filters",
+        "Lower the minimum profit, include more searches or show low-confidence listings.");
+    } else if (view === "table") {
+      container.innerHTML = `<table class="deal-table">
+        <thead><tr><th><span class="visually-hidden">Photo</span></th><th>Listing</th><th>Cost</th><th>Est. resale</th><th>Net profit</th><th>ROI</th><th>Confidence</th><th></th></tr></thead>
+        <tbody>${shown.map(createRow).join("")}</tbody></table>`;
+    } else {
+      shown.forEach((d, i) => {
+        const card = createCard(d);
+        if (firstRender && i < 8) { card.classList.add("rise"); card.style.setProperty("--i", i + 1); }
+        container.appendChild(card);
+      });
     }
     const sortName = sortSelect.options[sortSelect.selectedIndex].text.toLowerCase();
-    dealsCount.textContent = `${shown.length} shown of ${listings.length} scanned · by ${sortName}`;
+    dealsCount.innerHTML = `<strong>${shown.length.toLocaleString()} ${shown.length === 1 ? "listing" : "listings"}</strong> of ${pool.length.toLocaleString()} in view, sorted by ${esc(sortName)}`;
 
-    if (firstRender) hero.classList.add("rise");
     firstRender = false;
   }
+
+  function setView(next) {
+    view = next;
+    try { localStorage.setItem("scanner-view", view); } catch { /* storage blocked */ }
+    document.querySelectorAll(".view-toggle [data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+    if (listings.length) render();
+  }
+  document.querySelectorAll(".view-toggle [data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+  setView(view);
 
   let filtersInitialized = false;
 
@@ -383,26 +567,16 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (!filtersInitialized) {
       minProfitSelect.value = "all";
       searchFilters.innerHTML = data.searches
-        .map(s => `<label><input type="checkbox" value="${esc(s)}"${s === "Combo" || !data.searches.includes("Combo") ? " checked" : ""}>${esc(s)}</label>`)
+        .map(s => `<label><input type="checkbox" value="${esc(s)}" checked>${esc(s)}</label>`)
         .join("");
       filtersInitialized = true;
     }
     errorsBox.innerHTML = data.errors.map(e => `<p class="error">${esc(e)}</p>`).join("");
-    $("coverage").textContent = (data.coverage || []).map(r => {
-      const window = r.age_hours === 720 ? "past 30 days" : `past ${r.age_hours || 4} hours`;
-      const scope = r.name === "Combo" ? `${r.pages || 0} pages` : "newest page";
-      return `${r.name}, ${window}, ${scope}: ${(r.fetched || 0).toLocaleString()} fetched, ${(r.analyzed || 0).toLocaleString()} analyzed` +
-        (r.reused ? `, ${r.reused} cached` : "") +
-        (r.excluded_ddr3 ? `, ${r.excluded_ddr3} DDR3 excluded` : "") +
-        (r.details_failed ? `, ${r.details_failed} without details` : "") +
-        (r.invalid_listings ? `, ${r.invalid_listings} invalid listings skipped` : "") +
-        (r.date_unknown ? `, ${r.date_unknown} dates unverified` : "") +
-        (r.complete ? ", search complete" : ", partial coverage");
-    }).join(". ") + ". Active US fixed-price listings. Parts reference values are estimates, not guaranteed resale proceeds.";
+    drawCoverage(data);
     loadingScreen.hidden = true;
     hero.hidden = false;
     overview.hidden = false;
-    dealsCount.hidden = false;
+    resultsHead.hidden = false;
     container.hidden = false;
     render();
   }
@@ -413,15 +587,15 @@ document.addEventListener("DOMContentLoaded", async function () {
     refreshing = true;
     const btn = $("refresh");
     btn.disabled = true;
-    const prevSummary = summary.textContent;
-    summary.textContent = prevSummary ? `${prevSummary} · Checking for new listings...` : "Checking for new listings...";
+    summary.textContent = "· Checking for new listings…";
     try {
       const res = await fetch(force ? "/api/deals?refresh=1" : "/api/deals");
       const fresh = await res.json();
       applyScanData(fresh);
+      summary.textContent = "";
     } catch (err) {
       console.error("Background refresh failed:", err);
-      summary.textContent = prevSummary || "Refresh failed";
+      summary.textContent = "· Refresh failed";
     } finally {
       btn.disabled = false;
       refreshing = false;
@@ -445,7 +619,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
   } catch (err) {
     console.error("Error loading deals:", err);
-    loadingScreen.innerHTML = '<p class="error">Couldn\'t load deals. Check the terminal running app.py.</p>';
+    loadingScreen.innerHTML = empty("search", "Couldn't load deals", "Check the terminal running app.py.");
   }
 
   [hideLow, flipOnly, showDismissed, minProfitSelect, sortSelect].filter(Boolean).forEach(el => el.addEventListener("change", render));
@@ -461,10 +635,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         const out = await res.json();
         const via = (out.channels || []).join(" + ") || "configured channel";
         summary.textContent = out.configured
-          ? `Alerts (${via}): sent ${out.sent} of ${out.candidates} new flip-ready candidate(s).`
-          : `Found ${out.candidates} alert candidate(s). Set ALERT_EMAIL_USER and ALERT_EMAIL_APP_PASSWORD in .env to email alerts.`;
+          ? `· Alerts (${via}): sent ${out.sent} of ${out.candidates} new flip-ready candidate(s).`
+          : `· Found ${out.candidates} alert candidate(s). Set ALERT_EMAIL_USER and ALERT_EMAIL_APP_PASSWORD in .env to email alerts.`;
       } catch {
-        summary.textContent = "Alert check failed.";
+        summary.textContent = "· Alert check failed.";
       } finally {
         btn.disabled = false;
       }
@@ -475,7 +649,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     $("load-auctions").addEventListener("click", async () => {
       const btn = $("load-auctions");
       btn.disabled = true;
-      summary.textContent = "Checking ending-soon flip auctions...";
+      summary.textContent = "· Checking ending-soon auctions…";
       try {
         const res = await fetch("/api/auctions");
         const out = await res.json();
@@ -490,12 +664,12 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
           }
           render();
-          summary.textContent = `Loaded ${auc.length} ending-soon auction(s) (next ${out.window_minutes || 90} min).`;
+          summary.textContent = `· Loaded ${auc.length} ending-soon auction(s) (next ${out.window_minutes || 90} min).`;
         } else {
-          summary.textContent = "No ending-soon watchlist auctions found right now.";
+          summary.textContent = "· No ending-soon watchlist auctions right now.";
         }
       } catch {
-        summary.textContent = "Could not load ending-soon auctions.";
+        summary.textContent = "· Could not load ending-soon auctions.";
       } finally {
         btn.disabled = false;
       }
@@ -508,7 +682,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (!listings.length) return;
-      const shownKeys = new Set([...container.querySelectorAll(".receipt")].map(c => Number(c.dataset.key)));
+      const shownKeys = new Set([...container.querySelectorAll("[id^='deal-'][data-key]")].map(c => Number(c.dataset.key)));
       drawChart(shownKeys);
     }, 120);
   });
