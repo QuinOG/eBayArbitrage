@@ -10,6 +10,7 @@ SALES_TAX_RATE = 0.075     # 7.5%
 TAX_ON_SHIPPING = True     # True: tax = rate x (price + shipping). False: tax = rate x price.
 MIN_PROFIT = 20.00         # a listing needs at least this much part-out profit to count as a deal
 MIN_LOCAL_FLIP_PROFIT = 120.00  # target net profit on a completed local gaming PC build
+MAX_HIGH_CONF_LOSS = -10.00     # hide high-confidence listings with net profit at or below this by default
 
 # --- What to search on eBay ---
 # Each search is one Browse API call.
@@ -28,7 +29,7 @@ SEARCHES = [
      "q": "(rtx 3060,rtx 3060 ti,rtx 3070,rtx 3080,rtx 4060,rtx 4070,rx 6600,rx 6700 xt,rx 6800,rx 7700 xt,rx 7800 xt)",
      "max_price": 750, "limit": 100,
      "parts": ["gpu"], "required": ["gpu"]},
-    {"name": "Combo", "category_id": "131511",
+    {"name": "Combo", "category_id": "131511", "combo": True,
      "q": "(ryzen,b450,b550,x570,b650,i5-12,i5-13,i5-14,i7-12,i7-13,b660,b760,z690,z790)",
      "max_price": 650,
      "parts": ["cpu", "mobo", "ram", "gpu"], "required": ["cpu", "mobo"], "details": True,
@@ -58,7 +59,7 @@ FAST_LANE_SEARCHES = [
      "q": "(rtx 3060,rtx 3060 ti,rtx 3070,rtx 3080,rtx 4060,rtx 4070,rx 6600,rx 6700 xt,rx 6800,rx 7700 xt,rx 7800 xt)",
      "max_price": 650, "age_hours": 2, "limit": 50,
      "parts": ["gpu"], "required": ["gpu"]},
-    {"name": "Fast Combo", "category_id": "131511",
+    {"name": "Fast Combo", "category_id": "131511", "combo": True,
      "q": "(ryzen 5,ryzen 7,b450,b550,b650,i5-12400,i5-12600k,i5-13400,i5-13600k,b660,b760)",
      "max_price": 500, "age_hours": 2, "limit": 50,
      "parts": ["cpu", "mobo", "ram", "gpu"], "required": ["cpu", "mobo"]},
@@ -113,6 +114,9 @@ ALERT_MIN_PROFIT = 25.00           # minimum strict part-out spread to trigger a
 ALERT_MIN_LOCAL_PROFIT = 140.00    # minimum projected local PC flip profit to trigger an alert
 ALERT_MAX_PER_RUN = 10             # cap Discord pings per poll cycle
 AUCTION_WINDOW_MINUTES = 90        # ending-soon auction window
+AUCTION_ALERT_MINUTES = 45         # only ping auction alerts once close to closing
+AUCTION_MIN_HEADROOM = 25.00       # require at least $25 under max_auction_bid to alert
+AUCTION_POLL_EVERY_N = 3           # poll auctions every Nth fast-lane cycle to save API quota
 FLIP_AUCTION_WATCHLIST = [
     {"name": "Auction GPU", "category_id": "27386",
      "keywords": "(rtx 3060,rtx 3060 ti,rtx 3070,rtx 4060,rx 6600,rx 6700 xt)",

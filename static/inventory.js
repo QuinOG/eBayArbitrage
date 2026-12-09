@@ -48,20 +48,68 @@
     const totalRam = (summary.ram_gb.DDR4 || 0) + (summary.ram_gb.DDR5 || 0) + (summary.ram_gb.DDR3 || 0);
     const totalSticks = (summary.ram_sticks.DDR4 || 0) + (summary.ram_sticks.DDR5 || 0) + (summary.ram_sticks.DDR3 || 0);
     $("inv-ram").textContent = totalRam ? `${totalRam} GB RAM across ${plural(totalSticks, "stick")}` : "No RAM";
-    $("inv-cost").textContent = money(summary.total_cost || 0);
-    $("inv-shelf-meta").textContent = `${plural(summary.distinct_items || 0, "line")}, ${plural(units, "unit")}`;
+    const costEl = $("inv-cost");
+    const totalCost = summary.total_cost || 0;
+    costEl.textContent = money(totalCost);
+    costEl.classList.toggle("is-muted", totalCost === 0);
+    const allocNote = summary.allocated_units ? ` · ${summary.allocated_units} in build` : "";
+    const unpriced = currentItems.filter(costMissing).length;
+    const costNote = $("inv-shelf-meta");
+    costNote.textContent = unpriced
+      ? `${plural(unpriced, "part")} without a cost entered`
+      : `${plural(summary.distinct_items || 0, "line")}, ${plural(units, "unit")}${allocNote}`;
+    costNote.classList.toggle("is-risk", unpriced > 0);
     $("count-parts").textContent = String(summary.distinct_items || 0);
 
     const list = builds || [];
-    const buildNet = b => (typeof b.est_net_profit === "number"
-      ? b.est_net_profit
-      : b.est_local_sale - b.est_remaining_spend - (b.owned_cost || 0));
     const best = list.length ? Math.max(...list.map(buildNet)) : null;
     const potential = $("inv-potential");
     potential.textContent = best === null ? "—" : signed(best);
     potential.classList.toggle("is-profit", best !== null && best > 0);
-    $("inv-builds-count").textContent = list.length ? `Across ${plural(list.length, "suggested build")}` : "No suggested builds";
+    $("inv-builds-count").textContent = list.length ? `Best of ${plural(list.length, "suggested build")}` : "No suggested builds";
     $("count-builds").textContent = String(list.length);
+
+    const top = topBuild(list);
+    const missing = $("inv-missing");
+    missing.textContent = top ? String(top.missing_parts.length) : "—";
+    missing.classList.toggle("is-muted", !top);
+    $("inv-missing-note").textContent = top
+      ? (top.missing_parts.length ? `${plural(top.missing_parts.length, "part")} to buy, about ${money(top.est_remaining_spend)}` : "Every slot is covered")
+      : "Add parts to plan a build";
+  }
+
+  // A $0 cost is either free or never entered. Only an explicit flag marks it free.
+  const costMissing = it => !(it.unit_cost > 0) && !it.cost_known;
+  const buildNet = b => (typeof b.est_net_profit === "number"
+    ? b.est_net_profit
+    : b.est_local_sale - b.est_remaining_spend - (b.owned_cost || 0));
+  const topBuild = list => (list && list.length ? list.reduce((a, b) => (buildNet(b) > buildNet(a) ? b : a)) : null);
+
+  // The highest-margin build, shown under the parts table so it is not hidden behind a tab.
+  function renderTopBuild(builds) {
+    const el = $("top-build");
+    const top = topBuild(builds);
+    if (!top) { el.innerHTML = ""; return; }
+    const net = buildNet(top);
+    el.innerHTML = `<section class="top-build">
+      <div class="top-build-head">
+        <div>
+          <p class="eyebrow">Best build from your shelf</p>
+          <h2 class="section-title">${esc(top.title)}</h2>
+          <p class="top-build-why">${esc(top.why || "")}</p>
+        </div>
+        <dl class="top-build-figs">
+          <div><dt>Still to spend</dt><dd>${money(top.est_remaining_spend)}</dd></div>
+          <div><dt>Local sale</dt><dd>${money(top.est_local_sale)}</dd></div>
+          <div><dt>Net profit</dt><dd class="${net > 0 ? "good" : "bad"}">${signed(net)}</dd></div>
+        </dl>
+      </div>
+      <div class="top-build-parts">
+        ${top.owned_used.map(p => `<span class="part-chip have">${icon(p.split(":")[0])}${esc(p)}</span>`).join("")}
+        ${top.missing_parts.map(m => `<span class="part-chip need" title="${esc(m.target)}">${icon(m.part)}${esc(m.part)} · ${money(m.budget)}</span>`).join("")}
+      </div>
+      ${(builds || []).length > 1 ? `<button type="button" class="link-button" data-show-builds>See all ${builds.length} suggested builds</button>` : ""}
+    </section>`;
   }
 
   // ------------------------------------------------------------------
@@ -103,25 +151,31 @@
     }
     el.innerHTML = `<div class="data-table-wrap"><table class="data-table">
       <thead><tr><th>Part</th><th>Specs</th><th class="r">Qty</th><th class="r">Unit cost</th><th class="r">Total</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
-      <tbody>${items.map(it => `
-        <tr data-id="${esc(it.id)}">
+      <tbody>${items.map(it => {
+        const st = it.status || "available";
+        const stTag = st === "in_build" ? " · In build" : st === "sold" ? " · Sold" : "";
+        return `
+        <tr data-id="${esc(it.id)}"${st !== "available" ? ' style="opacity:0.68;"' : ""}>
           <td><div class="part-cell"><span class="part-icon">${icon(it.category)}</span>
-            <span><strong>${esc(it.name)}</strong><small>${esc(CAT_LABELS[it.category] || it.category)}${it.notes ? " · " + esc(it.notes) : ""}</small></span></div></td>
+            <span><strong>${esc(it.name)}</strong><small>${esc(CAT_LABELS[it.category] || it.category)}${esc(stTag)}${it.notes ? " · " + esc(it.notes) : ""}</small></span></div></td>
           <td class="spec-text">${esc(specs(it)) || '<span class="muted">—</span>'}</td>
           <td class="r"><span class="qty-stepper">
-            <button type="button" class="btn btn-ghost btn-sm btn-icon" data-delta="-1" aria-label="Decrease quantity of ${esc(it.name)}"${it.quantity <= 1 ? " disabled" : ""}>−</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-icon" data-delta="-1" aria-label="Decrease quantity of ${esc(it.name)}"${it.quantity <= 1 || st !== "available" ? " disabled" : ""}>−</button>
             <span class="num">${it.quantity}</span>
-            <button type="button" class="btn btn-ghost btn-sm btn-icon" data-delta="1" aria-label="Increase quantity of ${esc(it.name)}">+</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-icon" data-delta="1" aria-label="Increase quantity of ${esc(it.name)}"${st !== "available" ? " disabled" : ""}>+</button>
           </span></td>
-          <td class="r num">${money(it.unit_cost)}</td>
-          <td class="r num">${money(it.unit_cost * it.quantity)}</td>
+          <td class="r num">${costMissing(it)
+            ? `<button type="button" class="cost-missing" data-edit="1" title="No cost entered. Click to add one.">Add cost</button>`
+            : it.unit_cost > 0 ? money(it.unit_cost) : '<span class="free-tag">Free</span>'}</td>
+          <td class="r num">${costMissing(it) ? '<span class="muted">—</span>' : money(it.unit_cost * it.quantity)}</td>
           <td class="shrink"><div class="row-actions">
             <button type="button" class="btn btn-ghost btn-sm" data-edit="1">Edit</button>
             <button type="button" class="btn btn-ghost btn-sm btn-icon danger" data-del="1" aria-label="Remove ${esc(it.name)}" title="Remove">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
             </button>
           </div></td>
-        </tr>`).join("")}</tbody></table></div>`;
+        </tr>`;
+      }).join("")}</tbody></table></div>`;
   }
 
   // ------------------------------------------------------------------
@@ -138,16 +192,23 @@
       const margin = typeof b.est_net_profit === "number"
         ? b.est_net_profit
         : b.est_local_sale - b.est_remaining_spend - (b.owned_cost || 0);
+      const warnHtml = Array.isArray(b.compat_warnings) && b.compat_warnings.length
+        ? `<p class="error" style="margin:0 0 10px;">${esc(b.compat_warnings.join(" · "))}</p>`
+        : "";
+      const startBtn = Array.isArray(b.owned_item_ids) && b.owned_item_ids.length
+        ? `<div style="margin-top:12px;"><button type="button" class="btn btn-primary btn-sm" data-start-build="${i}">Start build &amp; allocate parts</button></div>`
+        : "";
       return `
         <details class="build-item"${i === 0 ? " open" : ""}>
           <summary>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-            <div><h3>${esc(b.title)}</h3><span class="tier">${esc(b.tier)} · ${plural(b.owned_used.length, "part")} owned, ${b.missing_parts.length} to buy</span></div>
+            <div><h3>${esc(b.title)}</h3><span class="tier">${esc(b.tier)} · ${plural(b.owned_used.length, "part")} owned (${money(b.owned_cost || 0)}), ${b.missing_parts.length} to buy</span></div>
             <span class="build-fig"><span>Still to spend</span><strong>${money(b.est_remaining_spend)}</strong></span>
-            <span class="build-fig"><span>Local sale</span><strong>${money(b.est_local_sale)}</strong></span>
+            <span class="build-fig"><span>Local sale${b.sale_source === "calibrated" ? " (cal.)" : ""}</span><strong>${money(b.est_local_sale)}</strong></span>
             <span class="build-fig margin-fig"><span>Net profit</span><strong class="${margin > 0 ? "good" : "bad"}">${signed(margin)}</strong></span>
           </summary>
           <div class="build-body">
+            ${warnHtml}
             <p class="build-why">${esc(b.why)}</p>
             <div>
               <h4>From your inventory</h4>
@@ -157,6 +218,7 @@
               <h4>To buy</h4>
               <ul class="build-parts">${b.missing_parts.map(m => `<li><span class="need"><strong>${esc(m.part)}</strong> ${esc(m.target)}</span><span class="num">${money(m.budget)}</span></li>`).join("") || '<li class="muted">Nothing, every slot is covered</li>'}</ul>
             </div>
+            ${startBtn}
           </div>
         </details>`;
     }).join("")}</div>`;
@@ -193,9 +255,9 @@
         <h3>${title}</h3>
         <ul class="match-reasons">${p.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
         <dl class="deal-figures">
-          <div><dt>Cost</dt><dd>${money(cost)}</dd></div>
-          <div><dt>Local flip</dt><dd class="${(p.local_profit || 0) >= 120 ? "good" : ""}">${typeof p.local_profit === "number" ? signed(p.local_profit) : money(p.parts_value)}</dd></div>
-          <div><dt>Max buy</dt><dd>${p.max_buy_price ? money(p.max_buy_price) : signed(p.profit)}</dd></div>
+          <div><dt>Cash to finish</dt><dd>${money(typeof p.cash_to_finish === "number" ? p.cash_to_finish : cost)}</dd></div>
+          <div><dt>Shelf flip</dt><dd class="${(p.local_profit || 0) >= 120 ? "good" : ""}">${typeof p.local_profit === "number" ? signed(p.local_profit) : money(p.parts_value)}</dd></div>
+          <div><dt>Max BIN</dt><dd>${p.max_buy_price ? money(p.max_buy_price) : signed(p.profit)}</dd></div>
         </dl>
       </article>`;
     }).join("")}</div>`;
@@ -211,9 +273,11 @@
     const realizedEl = $("inv-realized");
     realizedEl.textContent = signed(realized);
     realizedEl.classList.toggle("is-profit", realized > 0);
-    $("ledger-meta").textContent = `${sold} sold of ${plural(summary.total_builds || 0, "build")}`;
+    realizedEl.classList.toggle("is-muted", realized === 0);
+    const dtsText = summary.avg_days_to_sell != null ? ` · avg ${summary.avg_days_to_sell}d to sell` : "";
+    $("ledger-meta").textContent = `${sold} sold of ${plural(summary.total_builds || 0, "build")}${dtsText}`;
     $("ledger-summary").textContent = ledgerBuilds.length
-      ? `${sold} sold of ${plural(summary.total_builds || 0, "build")} · ${money(realized)} realized profit`
+      ? `${sold} sold of ${plural(summary.total_builds || 0, "build")} · ${money(realized)} realized profit${dtsText}`
       : "Record assembled PCs and local cash sales to track real profit.";
     $("count-ledger").textContent = String(ledgerBuilds.length);
     const el = $("ledger-list");
@@ -228,7 +292,7 @@
         <tr data-build-id="${esc(b.id)}">
           <td><div class="part-cell"><span class="part-icon">${icon("case")}</span>
             <span><strong>${esc(b.name)}</strong>${b.parts_summary ? `<small>${esc(b.parts_summary)}</small>` : ""}</span></div></td>
-          <td><span class="status-text ${esc(b.status)}">${esc(STATUS_LABELS[b.status] || b.status)}</span></td>
+          <td><span class="status-text ${esc(b.status)}">${esc(STATUS_LABELS[b.status] || b.status)}${b.status === "sold" && b.days_to_sell != null ? ` · ${b.days_to_sell}d` : ""}</span></td>
           <td class="r num">${money(b.total_cost)}</td>
           <td class="r num">${b.sale_price > 0 ? money(b.sale_price) : '<span class="muted">—</span>'}</td>
           <td class="r num">${b.net_profit !== null && b.net_profit !== undefined ? `<span class="${b.net_profit >= 0 ? "good" : "bad"}">${signed(b.net_profit)}</span>` : '<span class="muted">—</span>'}</td>
@@ -250,6 +314,7 @@
     renderSummary(data.summary, data.builds);
     renderItems();
     renderBuilds(data.builds);
+    renderTopBuild(data.builds);
   }
 
   async function loadAll(runScan = false) {
@@ -306,7 +371,8 @@
     $("part-drawer-title").textContent = item ? "Edit part" : "Add part";
     $("inv-submit").textContent = item ? "Save changes" : "Add to inventory";
     $("inv-qty").value = item ? item.quantity : 1;
-    $("inv-unit-cost").value = item ? item.unit_cost : 0;
+    $("inv-unit-cost").value = item && item.unit_cost > 0 ? item.unit_cost : "";
+    $("inv-free").checked = !!(item && item.cost_known && !(item.unit_cost > 0));
     if (item) {
       $("inv-name").value = item.name;
       $("inv-category").value = item.category;
@@ -338,6 +404,7 @@
   $("log-build").addEventListener("click", () => openBuildDrawer());
   document.addEventListener("click", e => {
     if (e.target.closest("[data-open-add]")) openPartDrawer();
+    if (e.target.closest("[data-show-builds]")) selectTab($("tab-builds"), true);
     if (e.target.closest("[data-open-build]")) openBuildDrawer();
     if (e.target.closest("[data-run-match]")) $("match-scan").click();
   });
@@ -345,13 +412,18 @@
   $("inv-form").addEventListener("submit", async e => {
     e.preventDefault();
     $("inv-error").textContent = "";
+    const typedPlatform = $("inv-platform").value.trim();
+    const keepPlatform = !editingItem
+      || typedPlatform.toUpperCase() !== String(editingItem.platform || "").toUpperCase()
+      || editingItem.platform_source === "manual";
     const payload = {
       category: $("inv-category").value,
       name: $("inv-name").value.trim(),
       quantity: Number($("inv-qty").value || 1),
       unit_cost: Number($("inv-unit-cost").value || 0),
+      cost_known: $("inv-free").checked || Number($("inv-unit-cost").value || 0) > 0,
       capacity_gb: $("inv-cap").value ? Number($("inv-cap").value) : null,
-      platform: $("inv-platform").value.trim(),
+      platform: keepPlatform ? typedPlatform : "",
       notes: $("inv-notes").value.trim(),
     };
     // On edit, a blank RAM type lets the server detect it again from the new name.
@@ -392,6 +464,32 @@
     }
     closeDrawer(buildDrawer);
     renderLedger(data.builds, data.summary);
+    if (data.inventory) applyInventory(data.inventory);
+  });
+
+  $("builds-list").addEventListener("click", async e => {
+    const btn = e.target.closest("[data-start-build]");
+    if (!btn) return;
+    const plan = currentBuilds[Number(btn.dataset.startBuild)];
+    if (!plan) return;
+    btn.disabled = true;
+    const { ok, data } = await send("/api/builds", "POST", {
+      name: plan.title,
+      status: "building",
+      gpu_model: plan.gpu_model || "",
+      platform: plan.platform || "",
+      item_ids: plan.owned_item_ids || [],
+      extra_cost: plan.est_remaining_spend || 0,
+    });
+    btn.disabled = false;
+    if (!ok) {
+      $("inv-status").textContent = `· ${data.error || "Could not start build."}`;
+      return;
+    }
+    $("inv-status").textContent = `· Started build "${data.build.name}" and allocated shelf parts.`;
+    renderLedger(data.builds, data.summary);
+    if (data.inventory) applyInventory(data.inventory);
+    selectTab($("tab-ledger"));
   });
 
   // ------------------------------------------------------------------
@@ -435,7 +533,10 @@
     if (btn.dataset.delBuild) {
       if (!confirm(`Delete ${build.name}?`)) return;
       const { ok, data } = await send(`/api/builds/${encodeURIComponent(build.id)}`, "DELETE");
-      if (ok) renderLedger(data.builds, data.summary);
+      if (ok) {
+        renderLedger(data.builds, data.summary);
+        if (data.inventory) applyInventory(data.inventory);
+      }
     }
   });
 
@@ -454,5 +555,10 @@
     }
   });
 
+  // Placeholder rows until the first answer arrives.
+  $("inv-list").innerHTML = `<div class="data-table-wrap sk-table" aria-busy="true" aria-label="Loading parts">${Array.from({ length: 4 }, () => `
+    <div class="sk-row"><span class="skeleton" style="width:38px;height:38px;border-radius:10px"></span>
+      <span class="sk-stack"><span class="skeleton sk-line" style="width:180px"></span><span class="skeleton sk-line" style="width:90px;margin-top:6px"></span></span>
+      <span class="skeleton sk-line" style="width:120px;margin-left:auto"></span></div>`).join("")}</div>`;
   loadAll(false);
 })();

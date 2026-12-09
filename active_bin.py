@@ -62,6 +62,12 @@ COMBO_RE = re.compile(
     re.IGNORECASE,
 )
 
+SERVER_RAM_RE = re.compile(
+    r"\becc\b|\breg(?:istered)?\b|\brdimm\b|\blrdimm\b|\bserver\b|\bworkstation\b|\bxeon\b|"
+    r"\bso-?dimm\b|\blaptop\b|\bnotebook\b|\bmacbook\b|\bpc[345]l?-\d+[a-z]*r\b",
+    re.IGNORECASE,
+)
+
 # Variant suffixes that materially change value if present in title but not in model (or vice versa).
 VARIANT_SUFFIXES = ("TI", "SUPER", "XT", "XTX", "X3D", "KS", "KF", "K", "F", "X", "G")
 
@@ -200,6 +206,23 @@ def title_matches_model(part, model, title):
         return False
     if part == "cpu" and re.search(r"\b(?:motherboard|mobo|mainboard)\b", title, re.I):
         return False
+    if part == "ram":
+        # Reject ECC/registered/RDIMM/server/SODIMM memory when pricing consumer desktop RAM.
+        wants_server = bool(re.search(r"\b(?:ecc|server|rdimm|lrdimm|reg)\b", model, re.I))
+        wants_laptop = bool(re.search(r"\b(?:so-?dimm|laptop)\b", model, re.I))
+        if not wants_server and not wants_laptop and SERVER_RAM_RE.search(title):
+            return False
+        m_cap = re.search(r"\b(\d{1,3})\s*GB\b", model, re.I)
+        if m_cap:
+            want_gb = int(m_cap.group(1))
+            m_kit = re.search(r"\b([1-8])\s*[x×]\s*(\d{1,2})\s*GB\b", title, re.I)
+            if m_kit:
+                if int(m_kit.group(1)) * int(m_kit.group(2)) != want_gb:
+                    return False
+            else:
+                t_caps = [int(x) for x in re.findall(r"\b(\d{1,3})\s*GB\b", title, re.I)]
+                if t_caps and want_gb not in t_caps:
+                    return False
 
     t_upper = title.upper()
     m_upper = model.upper()
@@ -302,6 +325,8 @@ def fetch_active_bin(part, model, force_refresh=False, db_path=CACHE_DB):
         if cached is not None:
             return None if cached["value"] < 0 else cached
     if not _can_call_live_ebay():
+        return None
+    if hasattr(ebay_api, "budget_exhausted") and ebay_api.budget_exhausted():
         return None
 
     cat_id = PART_CATEGORIES[part]

@@ -28,7 +28,7 @@ def listing_url(value):
 def analyze(listing, kind):
     search = {"name": "Desk", "parts": list(PART_NAMES) if kind == "pc" else ["gpu"],
               "required": list(PART_NAMES) if kind == "pc" else ["gpu"]}
-    scored = score_listing(listing, search)
+    scored = score_listing({**listing, "kind": kind}, search)
     lines = [("title", listing["title"])]
     lines += [("item specifics", line) for line in listing.get("specifics", [])]
     lines += [("description", line) for line in listing.get("description", [])]

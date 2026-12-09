@@ -32,7 +32,7 @@ test('unknown scanner shipping stays unknown until the buyer enters a cost',asyn
 test('theme preference persists across scanner and desk navigation',async({page})=>{
   await page.goto('/scanner');
   await expect(page.locator('#coverage')).toContainText('search complete');
-  await expect(page.locator('#min_profit')).toHaveValue('all');
+  await expect(page.locator('#min_profit')).toHaveValue('20');
   await expect(page.locator('#search-filters input[value="Combo"]')).toBeChecked();
   await page.getByRole('button',{name:'Switch to light'}).click();
   await page.goto('/');

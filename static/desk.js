@@ -1,6 +1,6 @@
 document.addEventListener("DOMContentLoaded", function () {
   const $ = id => document.getElementById(id);
-  const {esc, money, safeUrl} = window.Parts;
+  const {esc, money, safeUrl, icon, imageUrl} = window.Parts;
   const {calculate, decision, firstMessage, amount} = window.DealMath;
   const storageKey = "pc-deal-desk-v1";
   const fieldIds = ["kind", "intent", "condition", "listing-url", "listing-title", "listing-text", "price",
@@ -17,7 +17,17 @@ document.addEventListener("DOMContentLoaded", function () {
     <label class="field">Part / variant<input id="estimate-name-${i}" value="${name}" maxlength="200"></label>
     <label class="field">Resale, USD<input id="estimate-${i}" type="number" data-money min="0" step="0.01"></label></div>`).join("");
 
-  function status(text) { $("desk-status").textContent = text; }
+  // Status messages show as a toast. Confirmations fade after a few seconds; problems stay
+  // until the next message. The text stays in place for screen readers and tests.
+  let statusTimer, importedImage = "";
+  const LASTING = /could not|blocked|failed|damaged|cannot|older extraction|enter a valid|changed listing|identities changed/i;
+  function status(text) {
+    const el = $("desk-status");
+    el.textContent = text;
+    el.classList.toggle("is-shown", !!text);
+    clearTimeout(statusTimer);
+    if (text && !LASTING.test(text)) statusTimer = setTimeout(() => el.classList.remove("is-shown"), 6000);
+  }
   let recoveryRaw = null, recoveryNeeded = false, recoveryKey = null;
   try {
     recoveryRaw = localStorage.getItem(storageKey);
@@ -108,7 +118,7 @@ document.addEventListener("DOMContentLoaded", function () {
     estimates.forEach((name, i) => { $("estimate-name-" + i).value = d.estimates?.[i]?.name || name; $("estimate-" + i).value = d.estimates?.[i]?.value ?? ""; });
     renderAnalysis(false); renderSaved(); chooseTab("evidence"); status(oldAnalysis ? "This saved analysis uses older extraction rules. Review listing evidence again before using its offer or drafts. Your costs and notes were preserved." : "Opened saved deal. Seller claims and your pickup checks remain separate.");
   }
-  function reset() {
+  function reset() { importedImage = "";
     requestId++; analysis = null; currentId = null; comps = []; checks = {}; specifics = []; evidenceKey = ""; dirty = false; isDemo = false;
     fieldIds.forEach(id => { const el = $(id); if (el.type === "checkbox") el.checked = defaults[id]; else el.value = defaults[id]; });
     estimates.forEach((name, i) => { $("estimate-name-" + i).value = name; $("estimate-" + i).value = ""; });
@@ -147,6 +157,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (ticket !== requestId) return;
       if (!response.ok) throw new Error(data.error || "Could not review the listing.");
       const changedParts = analysis && JSON.stringify(analysis.parts.map(p => p.model)) !== JSON.stringify(data.parts.map(p => p.model));
+      if (importedImage && data.listing && !data.listing.image_url) data.listing.image_url = importedImage;
       analysis = data;
       if (changedParts) {
         $("whole-resale").value = "";
@@ -183,12 +194,32 @@ document.addEventListener("DOMContentLoaded", function () {
     $("toggle-intake").hidden = false; $("toggle-intake").setAttribute("aria-expanded", "false");
     document.querySelector(".intake").classList.add("intake--collapsed");
     $("deal-title").textContent = analysis.listing.title;
+    const thumb = imageUrl(analysis.listing.image_url, 300);
+    $("deal-thumb").innerHTML = thumb ? `<img src="${thumb}" alt="" referrerpolicy="no-referrer">` : icon($("kind").value === "gpu" ? "gpu" : "pc");
     $("deal-source").textContent = `${isDemo ? "Demo inputs" : analysis.listing.listing_url?.includes("ebay.") ? "eBay listing" : "Pasted listing"} · ${analysis.listing.condition || "Condition not stated"} · Captured ${new Date(analysis.captured_at).toLocaleString()}`;
     $("part-evidence").innerHTML = analysis.parts.map(p => `<div class="part-fact"><span>${esc(p.name)}</span><div>
       <strong>${esc(p.model || "Unknown")}</strong><small class="${p.status === "stated" ? "stated" : ""}">${esc(p.status)} · Unverified</small>
       ${p.evidence.length ? `<details><summary>Read source text</summary>${p.evidence.map(ev => `<blockquote>${esc(ev.text)}<br><span>From ${esc(ev.source)}</span></blockquote>`).join("")}</details>` : ""}</div></div>`).join("") +
       (analysis.shipping_unknown ? '<p class="desk-warning">eBay did not return a shipping cost. Enter it before calculating an offer.</p>' : "");
     $("reference-note").textContent = analysis.reference_note;
+    const lf = analysis.listing?.local_flip;
+    const lfBox = $("desk-local-flip");
+    if (lfBox) {
+      if (lf && lf.applicable) {
+        const maxItem = lf.max_item_price ?? lf.max_buy_price;
+        const missingHtml = (lf.missing_for_build || []).length
+          ? `<ul class="desk-list" style="margin-top:8px;">${lf.missing_for_build.map(m => `<li>${esc(m.label)}: ${money(m.est_cost)}</li>`).join("")}</ul>`
+          : `<p class="section-note" style="margin-top:6px;">No missing build parts budgeted.</p>`;
+        lfBox.innerHTML = `<div class="bento-card" style="margin:14px 0;padding:12px 14px;">
+          <div class="section-head subhead"><h4>Local PC flip estimate (${esc(lf.target_platform || "PC")} + ${esc(lf.target_gpu || "GPU")})</h4><span class="tag-outline">${lf.sale_source === "calibrated" ? `Calibrated (${lf.real_sales_count} sales)` : "Static baseline"}</span></div>
+          <p class="section-note">Est. local sale <strong>${money(lf.est_local_sale)}</strong> · Completion ${money(lf.completion_cost)} · Total build ${money(lf.total_build_cost)} · Net <strong>${(lf.local_profit >= 0 ? "+" : "") + money(lf.local_profit)}</strong> (${lf.local_roi_pct}% ROI)</p>
+          <p class="section-note"><strong>Max BIN (item):</strong> ${money(maxItem)} · <strong>Suggested offer:</strong> ${money(lf.max_offer_price)} · <strong>Headroom:</strong> ${(lf.headroom >= 0 ? "+" : "") + money(lf.headroom)}</p>
+          ${missingHtml}
+        </div>`;
+      } else {
+        lfBox.innerHTML = "";
+      }
+    }
     $("references").innerHTML = analysis.parts.filter(p => p.reference).map(p => `<div class="reference-row"><strong>${esc(p.model)} · ${money(p.reference.value)}</strong><span>${p.reference.sales} sales · ${esc(p.reference.kind)} · date unknown · ${esc(p.reference.confidence)} data confidence</span></div>`).join("") || "No legacy references for the identified parts.";
     $("questions").innerHTML = analysis.questions.map(q => `<li>${esc(q)}</li>`).join("");
     $("compatibility").innerHTML = analysis.compatibility.map(q => `<li>${esc(q)}</li>`).join("");
@@ -215,7 +246,12 @@ document.addEventListener("DOMContentLoaded", function () {
       if (url === "#") { a.removeAttribute("href"); a.textContent = "Add listing link above"; a.setAttribute("aria-disabled", "true"); }
       else { a.href = raw; a.textContent = "Open listing"; a.removeAttribute("aria-disabled"); }
     });
-    $("verified-count").textContent = `${Object.values(checks).filter(Boolean).length}/${analysis.checklist.length} personally checked`;
+    const checked = Object.values(checks).filter(Boolean).length;
+    $("verified-count").textContent = `${checked}/${analysis.checklist.length} personally checked`;
+    $("decision-checks").textContent = `${checked} of ${analysis.checklist.length}`;
+    $("decision-checks").classList.toggle("is-done", checked === analysis.checklist.length && checked > 0);
+    const asking = $("price").value;
+    $("deal-price").textContent = asking === "" ? "No price" : money(Number(asking));
     $("compat-status").textContent = $("compat-confirmed").checked ? "You marked compatibility checked. Pickup condition is still separate." : "Compatibility remains unverified. Check the maker specifications against your PC.";
     $("money-error").textContent = "";
     document.querySelectorAll("[data-copy]").forEach(b => b.disabled = stale);
@@ -225,7 +261,9 @@ document.addEventListener("DOMContentLoaded", function () {
       $("next-action").textContent = stale ? "Review changed evidence" : next.action;
       $("decision-reason").textContent = stale ? "Recheck the listing before using a price limit or message." : next.reason;
       $("all-in").textContent = money(c.allIn);
-      $("max-offer").textContent = stale ? "Review needed" : c.ceiling == null ? "Set a limit" : c.ceiling < 0 ? "No viable offer" : money(c.ceiling);
+      const maxOfferEl = $("max-offer");
+      maxOfferEl.textContent = stale ? "Review needed" : c.ceiling == null ? "Set a limit" : c.ceiling < 0 ? "No viable offer" : money(c.ceiling);
+      maxOfferEl.classList.toggle("has-ceiling", !stale && c.ceiling != null && c.ceiling >= 0);
       $("projected-profit").textContent = showMoney(c.chosen.profit);
       $("next-draft").value = stale ? "Review the listing evidence again before drafting a reply." : next.draft;
       const base = `<p>At asking: ${money(c.price)} price + ${money(c.shipping)} shipping + ${money(c.tax)} tax + ${money(c.repairs)} repairs + ${money(c.pickup)} pickup = ${money(c.allIn)}.</p>`;
@@ -238,6 +276,7 @@ document.addEventListener("DOMContentLoaded", function () {
       $("money-error").textContent = e.message; $("next-action").textContent = "Complete the costs";
       $("decision-reason").textContent = "A missing or invalid amount cannot produce an offer.";
       ["all-in", "max-offer", "projected-profit"].forEach(id => $(id).textContent = "—");
+      $("max-offer").classList.remove("has-ceiling");
       $("next-draft").value = "Complete the costs before drafting a reply.";
       $("ceiling-math").textContent = "Enter valid costs to see the calculation.";
       $("exit-comparison").textContent = "Complete the costs to compare exits.";
@@ -272,6 +311,46 @@ document.addEventListener("DOMContentLoaded", function () {
   $("comps").addEventListener("click", e => { const b = e.target.closest("[data-remove-comp]"); if (b) { comps.splice(Number(b.dataset.removeComp),1); renderComps(); dirty = true; save(); } });
   $("pickup-checklist").addEventListener("change", e => { if (e.target.dataset.check) { checks[e.target.dataset.check] = e.target.checked; update(); dirty = true; save(); } });
   $("save-deal").addEventListener("click", () => save(true));
+  if ($("desk-bought")) {
+    $("desk-bought").addEventListener("click", async () => {
+      if (!analysis) return;
+      const c = calculate(mathFields());
+      const defaultPaid = (c.allIn || Number($("price").value || 0)).toFixed(2);
+      const entered = window.prompt(`Actual landed cost paid (USD) for "${analysis.listing.title.slice(0, 60)}":`, defaultPaid);
+      if (entered === null) return;
+      const landedCost = Number(entered);
+      if (!Number.isFinite(landedCost) || landedCost < 0) {
+        status("Enter a valid cost of 0 or more.");
+        return;
+      }
+      const btn = $("desk-bought");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/triage/bought", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            item_id: analysis.listing.item_id || analysis.listing.listing_url || `desk-${Date.now()}`,
+            title: analysis.listing.title,
+            price: Number($("price").value || 0),
+            landed_cost: landedCost,
+            parts: analysis.listing.parts || [],
+            extras: analysis.listing.extras || [],
+          }),
+        });
+        const out = await res.json();
+        if (!res.ok) {
+          status(out.error || "Could not move purchase into inventory.");
+          return;
+        }
+        status(`Moved ${(out.added_inventory_ids || []).length} part(s) into Inventory (${money(landedCost)}).`);
+      } catch {
+        status("Could not reach the app to add parts to inventory.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
   $("toggle-intake").addEventListener("click", () => {
     const collapsed = document.querySelector(".intake").classList.toggle("intake--collapsed");
     $("toggle-intake").setAttribute("aria-expanded", String(!collapsed));
@@ -305,6 +384,7 @@ document.addEventListener("DOMContentLoaded", function () {
     sessionStorage.removeItem("pc-deal-desk-import");
     try {
       const d = JSON.parse(imported);
+      importedImage = d.image_url || "";
       $("kind").value = d.search === "GPU" ? "gpu" : "pc";
       $("listing-title").value = d.title; $("listing-url").value = d.listing_url || "";
       $("listing-text").value = (d.description || []).join("\n"); $("price").value = d.price;

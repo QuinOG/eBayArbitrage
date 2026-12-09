@@ -217,7 +217,7 @@ window.Parts = (function () {
     psu: '<rect x="2.5" y="5" width="19" height="14" rx="1.8"/><circle cx="10" cy="12" r="4.2"/><path d="M10 7.8v8.4M5.8 12h8.4"/><path d="M17.5 9h1.5M17.5 12h1.5M17.5 15h1.5"/>',
     case: '<rect x="6" y="2.5" width="12" height="19" rx="1.8"/><circle cx="12" cy="15" r="3"/><path d="M9 6.5h6M9 9h6"/>',
     cooler: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.6"/><path d="M12 10.4c-.6-3 1-5.6 3.2-5.2 1.9.4.6 3.6-1.9 5.4M13.5 12.8c2.9 1 4.3 3.7 2.8 5.3-1.3 1.4-3.6-1.2-4-4.2M10.6 12.9c-2.3 2-5.4 2-6-.1-.5-1.9 2.9-2.3 5.6-1.2"/>',
-    pc: '<rect x="6" y="2.5" width="12" height="19" rx="1.8"/><circle cx="12" cy="15" r="3"/><path d="M9 6.5h6M9 9h6"/>',
+    pc: '<rect x="2.5" y="4" width="12" height="9" rx="1.4"/><path d="M6 17.5h5M8.5 13v4.5"/><rect x="16.5" y="3" width="5" height="18" rx="1.2"/><path d="M18.3 6.5h1.4M18.3 9h1.4"/>',
     box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
     build: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -241,9 +241,23 @@ window.Parts = (function () {
     return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[iconKey(kind)]}</svg>`;
   }
 
-  // A small empty state: a component drawing, a heading, a line of help and an optional action.
+  // Empty-state drawing: the component on a socket outline, like a part waiting on the bench.
+  function scene(kind) {
+    return `<svg class="empty-scene" viewBox="0 0 168 112" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <ellipse class="es-glow" cx="84" cy="64" rx="70" ry="38"/>
+      <rect class="es-tray" x="28" y="24" width="112" height="76" rx="14"/>
+      <path class="es-pin" d="M48 24v-8M68 24v-8M100 24v-8M120 24v-8M48 100v8M68 100v8M100 100v8M120 100v8M28 48h-8M28 76h-8M140 48h8M140 76h8"/>
+      <path class="es-trace" d="M48 16h-8a4 4 0 0 0-4 4v4M120 108h8a4 4 0 0 0 4-4v-4"/>
+      <rect class="es-tile" x="58" y="36" width="52" height="52" rx="13"/>
+      <svg class="es-icon" x="70" y="48" width="28" height="28" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">${ICONS[iconKey(kind)]}</svg>
+      <circle class="es-spark" cx="140" cy="22" r="9"/>
+      <path class="es-spark-mark" d="M140 18v8M136 22h8"/>
+    </svg>`;
+  }
+
+  // An empty state: a drawing, a heading, a line of help and an optional action.
   function empty(kind, title, text, action = "") {
-    return `<div class="empty"><span class="empty-art">${icon(kind)}</span><strong>${esc(title)}</strong>` +
+    return `<div class="empty">${scene(kind)}<strong>${esc(title)}</strong>` +
       `${text ? `<span>${esc(text)}</span>` : ""}${action}</div>`;
   }
 
@@ -254,5 +268,5 @@ window.Parts = (function () {
     return esc(s.replace(/\/s-l\d+\.(jpg|jpeg|png|webp)/i, `/s-l${size}.$1`));
   }
 
-  return { items, money, esc, safeUrl, spread, stamp, icon, empty, imageUrl };
+  return { items, money, esc, safeUrl, spread, stamp, icon, empty, scene, imageUrl };
 })();

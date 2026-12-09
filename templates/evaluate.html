@@ -12,14 +12,18 @@
     <div class="page-head">
       <div>
         <h1 class="page-title">Evaluate a listing</h1>
-        <p class="page-sub">Load an eBay listing or enter one by hand to price its parts and find the most you should pay.</p>
+        <p class="page-sub">Price every part in a listing and find the most you should pay for it.</p>
       </div>
     </div>
 
     <section class="panel eval-form">
       <form id="link_form" class="eval-row">
-        <input id="link" type="text" placeholder="eBay link or item number" aria-label="eBay link or item number">
-        <button type="submit">
+        <label class="search-field eval-link">
+          <span class="visually-hidden">eBay link or item number</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+          <input id="link" type="text" placeholder="Paste an eBay link or item number" aria-label="eBay link or item number" data-hotkey-search>
+        </label>
+        <button type="submit" class="btn-primary">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Load from eBay
         </button>
@@ -28,12 +32,14 @@
       <details id="manual" class="manual">
         <summary>Enter by hand, for Facebook, Craigslist or any other listing</summary>
         <form id="manual_form">
-          <label>Title
-            <textarea id="title" rows="2" placeholder="MSI B450 TOMAHAWK MAX + Ryzen 5 3600 + 16GB DDR4 3200"></textarea>
-          </label>
-          <label>Description <span class="hint">optional, parts the title leaves out</span>
-            <textarea id="description" rows="4" placeholder="RAM: 16GB G.Skill Ripjaws&#10;GPU: RTX 2060 6GB"></textarea>
-          </label>
+          <div class="manual-grid">
+            <label>Title
+              <textarea id="title" rows="2" placeholder="MSI B450 TOMAHAWK MAX + Ryzen 5 3600 + 16GB DDR4 3200"></textarea>
+            </label>
+            <label>Description <span class="hint">optional, parts the title leaves out</span>
+              <textarea id="description" rows="2" placeholder="RAM: 16GB G.Skill Ripjaws&#10;GPU: RTX 2060 6GB"></textarea>
+            </label>
+          </div>
           <p id="loaded_note" class="hint loaded-note" hidden>
             <span></span>
             <button type="button" id="drop_loaded" class="text-button">Drop them</button>
@@ -48,9 +54,10 @@
       <p id="error" class="error"></p>
     </section>
 
-    <div class="receipt-wrap">
-      <section id="result" class="receipt eval-result" style="display:none;"></section>
-    </div>
+    <div id="eval-empty" class="panel eval-empty"></div>
+
+    <!-- Two columns once a listing is evaluated: the listing and its parts, and a sticky verdict -->
+    <section id="result" class="receipt eval-result" style="display:none;"></section>
 
     <figure id="bench" class="bench eval-bench" hidden></figure>
   </main>

@@ -7,11 +7,13 @@ Talks to eBay's official APIs. No scraping.
 """
 
 import base64
+from contextlib import closing
 import html
 import json
 import math
 import os
 import re
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone, timedelta
@@ -30,12 +32,61 @@ CONDITION_IDS = "1000|1500|2000|2010|2020|2030|2500|3000"
 TOKEN_CACHE = {"token": None, "expires_at": None}
 API_USAGE = {"day": "", "calls": 0}
 API_USAGE_LOCK = threading.Lock()
+USAGE_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "bin_cache.db")
+
+
+def _usage_persistence_enabled():
+    if os.environ.get("DISABLE_DISK_SCAN_CACHE"):
+        return False
+    return "api.ebay.com" in BROWSE_URL
+
+
+def _usage_connect(db_path=USAGE_DB):
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS api_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)"
+    )
+    return conn
+
+
+def _read_persisted_usage(today, db_path=USAGE_DB):
+    if not _usage_persistence_enabled() or not os.path.exists(db_path):
+        return None
+    try:
+        with closing(_usage_connect(db_path)) as conn:
+            row = conn.execute("SELECT calls FROM api_usage WHERE day = ?", (today,)).fetchone()
+            return int(row[0]) if row else 0
+    except sqlite3.Error:
+        return None
+
+
+def _increment_persisted_usage(today, db_path=USAGE_DB):
+    if not _usage_persistence_enabled():
+        return None
+    try:
+        with closing(_usage_connect(db_path)) as conn:
+            conn.execute(
+                "INSERT INTO api_usage(day, calls) VALUES(?, 1) "
+                "ON CONFLICT(day) DO UPDATE SET calls = calls + 1",
+                (today,),
+            )
+            row = conn.execute("SELECT calls FROM api_usage WHERE day = ?", (today,)).fetchone()
+            conn.commit()
+            return int(row[0]) if row else None
+    except sqlite3.Error:
+        return None
 
 
 def record_api_call():
-    """Track daily Browse API call count for quota visibility."""
+    """Track daily Browse API call count (persisted across restarts and processes)."""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with API_USAGE_LOCK:
+        persisted = _increment_persisted_usage(today)
+        if persisted is not None:
+            API_USAGE["day"] = today
+            API_USAGE["calls"] = persisted
+            return persisted
         if API_USAGE["day"] != today:
             API_USAGE["day"] = today
             API_USAGE["calls"] = 0
@@ -45,19 +96,40 @@ def record_api_call():
 
 def get_api_usage():
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    limit = getattr(config, "EBAY_DAILY_CALL_BUDGET", 4500)
     with API_USAGE_LOCK:
-        if API_USAGE["day"] != today:
-            return {"day": today, "calls": 0, "daily_limit": getattr(config, "EBAY_DAILY_CALL_BUDGET", 4500)}
-        return {"day": API_USAGE["day"], "calls": API_USAGE["calls"],
-                "daily_limit": getattr(config, "EBAY_DAILY_CALL_BUDGET", 4500)}
+        persisted = _read_persisted_usage(today)
+        if persisted is not None:
+            API_USAGE["day"] = today
+            API_USAGE["calls"] = persisted
+            calls = persisted
+        elif API_USAGE["day"] != today:
+            calls = 0
+        else:
+            calls = API_USAGE["calls"]
+        return {
+            "day": today,
+            "calls": calls,
+            "daily_limit": limit,
+            "remaining": max(0, limit - calls),
+        }
+
+
+def budget_exhausted(reserve=0):
+    """True if daily Browse API calls have reached (daily_limit - reserve)."""
+    usage = get_api_usage()
+    return usage["calls"] >= max(0, usage["daily_limit"] - reserve)
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 def request_with_retry(method, url, max_attempts=3, delay=3, **kwargs):
     """Retry network errors, rate limits, and transient server errors."""
     response = None
+    is_browse = "/buy/browse/" in str(url)
     for attempt in range(max_attempts):
         wait = delay
+        if is_browse:
+            record_api_call()
         try:
             response = requests.request(method, url, timeout=20, **kwargs)
         except requests.RequestException as e:
@@ -168,6 +240,7 @@ def parse_item(item):
     created_str = item.get("itemCreationDate", "")
     created = datetime.fromisoformat(created_str.replace("Z", "+00:00")) if created_str else None
     item_id = item.get("legacyItemId") or (item.get("itemId", "").split("|") + ["", ""])[1]
+    buying_options = [str(o).upper() for o in (item.get("buyingOptions") or [])]
     return {
         "image_url": listing_image(item),
         "item_id": item_id,
@@ -176,6 +249,7 @@ def parse_item(item):
         "shipping": get_shipping(item),
         "condition": item.get("condition", "Not specified"),
         "listing_url": item.get("itemWebUrl", ""),
+        "best_offer": "BEST_OFFER" in buying_options,
         "created": created_str,
         "created_dt": created,
         "post_date": format_time_ago(created) if created else "N/A",
@@ -341,7 +415,6 @@ def search_listings(category_id, *, age_hours=None, paginate=False, report=None,
     while True:
         params = {**params, "offset": offset}
         try:
-            record_api_call()
             response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
             if response.status_code == 401:
                 TOKEN_CACHE["token"] = None
@@ -424,8 +497,8 @@ def search_ending_auctions(category_id, keywords="", minutes=90, limit=30):
     listings = []
     for item in items:
         try:
-            # Auctions use currentBidPrice when present.
-            if "currentBidPrice" in item and "price" not in item:
+            # Auctions must use currentBidPrice whenever present (even if a BIN price also exists).
+            if isinstance(item.get("currentBidPrice"), dict):
                 item = {**item, "price": item["currentBidPrice"]}
             parsed = parse_item(item)
             parsed.pop("created_dt", None)
