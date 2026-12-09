@@ -54,27 +54,51 @@ def save_sent(sent, path=ALERTS_FILE):
         os.replace(tmp, path)
 
 
+def _buy_limits(deal):
+    """Extract or compute pre-calculated buy limits for alert cards."""
+    lf = deal.get("local_flip") or {}
+    if not lf.get("applicable") and deal.get("parts"):
+        import local_flip
+        lf = local_flip.estimate_local_flip(deal, deal.get("parts") or [], extras=deal.get("extras"))
+    return lf
+
+
 def build_discord_embed(deal, inv_reasons=None):
     landed = round((deal.get("price") or 0) + (deal.get("shipping") or 0) + (deal.get("tax") or 0), 2)
     profit = round(deal.get("profit") or 0, 2)
     pv = round(deal.get("parts_value") or 0, 2)
+    lf = _buy_limits(deal)
     parts_lines = [
         f"- **{p['model']}** (${p['value']:.2f}, {p['confidence']} {p['kind']})"
         for p in (deal.get("parts") or [])
     ]
     desc = "\n".join(parts_lines) if parts_lines else "See listing for part details."
+    if lf.get("applicable"):
+        desc += (
+            f"\n\n**Local PC Flip ({lf.get('target_platform') or 'PC'} + {lf.get('target_gpu') or 'GPU'}):** "
+            f"Est. sale **${lf['est_local_sale']:.0f}** | Total build **${lf['total_build_cost']:.0f}** | "
+            f"Net **+${lf['local_profit']:.0f}** ({lf['local_roi_pct']:.0f}% ROI)"
+        )
     if inv_reasons:
         desc += "\n\n**Inventory match:** " + "; ".join(inv_reasons)
+    fields = [
+        {"name": "Landed Cost", "value": f"${landed:.2f}", "inline": True},
+        {"name": "Strict Value", "value": f"${pv:.2f}", "inline": True},
+        {"name": "Part Spread", "value": f"+${profit:.2f}", "inline": True},
+    ]
+    if lf.get("applicable"):
+        fields.extend([
+            {"name": "Max Buy (BIN)", "value": f"${lf['max_buy_price']:.2f}", "inline": True},
+            {"name": "Max Best Offer", "value": f"${lf['max_offer_price']:.2f}", "inline": True},
+            {"name": "Max Auction Bid", "value": f"${lf['max_auction_bid']:.2f}", "inline": True},
+        ])
+    tag = "AUCTION" if deal.get("buying_option") == "AUCTION" else deal.get("search", "Deal")
     return {
-        "title": f"[{deal.get('search', 'Deal')}] {deal.get('title', 'Listing')[:180]}",
+        "title": f"[{tag}] {deal.get('title', 'Listing')[:180]}",
         "url": deal.get("listing_url") or None,
         "description": desc[:2000],
-        "color": 0x10B981 if profit >= config.MIN_PROFIT else 0xF59E0B,
-        "fields": [
-            {"name": "Landed Cost", "value": f"${landed:.2f}", "inline": True},
-            {"name": "Strict Value", "value": f"${pv:.2f}", "inline": True},
-            {"name": "Est. Spread", "value": f"+${profit:.2f}", "inline": True},
-        ],
+        "color": 0x10B981 if (profit >= config.MIN_PROFIT or lf.get("is_local_deal")) else 0xF59E0B,
+        "fields": fields,
         "footer": {"text": f"PC Deal Desk · {deal.get('condition', 'Used')} · {deal.get('post_date', '')}"},
     }
 
@@ -106,9 +130,17 @@ def build_email_message(deals, inv_matches, sender, recipient):
         url = d.get("listing_url") or ""
         reasons = inv_matches.get(title) or []
         parts = d.get("parts") or []
+        lf = _buy_limits(d)
 
         plain_lines.append(f"{title}")
         plain_lines.append(f"  Landed: ${landed:.2f} | Strict Value: ${pv:.2f} | Spread: +${profit:.2f}")
+        if lf.get("applicable"):
+            plain_lines.append(
+                f"  Local Flip: +${lf['local_profit']:.0f} (Est. Sale ${lf['est_local_sale']:.0f}, Build ${lf['total_build_cost']:.0f})"
+            )
+            plain_lines.append(
+                f"  Limits: Max BIN ${lf['max_buy_price']:.2f} | Max Offer ${lf['max_offer_price']:.2f} | Max Bid ${lf['max_auction_bid']:.2f}"
+            )
         for p in parts:
             plain_lines.append(f"  - {p['model']}: ${p['value']:.2f} ({p['confidence']} {p['kind']})")
         if reasons:
@@ -121,6 +153,14 @@ def build_email_message(deals, inv_matches, sender, recipient):
             f"<li style='margin:3px 0;color:#cbd5d0;'><strong>{html.escape(str(p['model']))}</strong>: "
             f"${p['value']:.2f} <span style='color:#94a39c;'>({html.escape(str(p['confidence']))} {html.escape(str(p['kind']))})</span></li>"
             for p in parts
+        )
+        limits_html = (
+            f"<div style='margin:8px 0 10px;padding:8px 10px;background:#0e1d26;border-left:3px solid #38bdf8;color:#e2f1f8;font-family:monospace;font-size:13px;'>"
+            f"Local Flip: <strong>+${lf['local_profit']:.0f}</strong> (Sale ${lf['est_local_sale']:.0f})<br>"
+            f"Max BIN: <strong>${lf['max_buy_price']:.2f}</strong> &nbsp;|&nbsp; "
+            f"Max Offer: <strong>${lf['max_offer_price']:.2f}</strong> &nbsp;|&nbsp; "
+            f"Max Bid: <strong>${lf['max_auction_bid']:.2f}</strong></div>"
+            if lf.get("applicable") else ""
         )
         inv_html = (
             f"<p style='margin:10px 0 0;padding:8px 10px;background:#0d2b20;border-left:3px solid #10b981;color:#34d399;font-size:13px;'>"
@@ -140,6 +180,7 @@ def build_email_message(deals, inv_matches, sender, recipient):
             f"<div style='font-family:monospace;font-size:14px;color:#f3f6f4;margin-bottom:10px;'>"
             f"Landed: <strong>${landed:.2f}</strong> &nbsp;|&nbsp; Strict Value: <strong>${pv:.2f}</strong> &nbsp;|&nbsp; "
             f"Spread: <strong style='color:#34d399;'>+${profit:.2f}</strong></div>"
+            f"{limits_html}"
             f"<ul style='margin:0;padding-left:18px;font-size:13px;'>{parts_html}</ul>"
             f"{inv_html}{link_html}</div>"
         )
@@ -199,17 +240,28 @@ def scan_ending_auctions_watchlist():
     return results
 
 
-def filter_alert_candidates(listings, min_profit=None, flip_only=True, sent_map=None, triage_state=None):
-    """Return new, un-alerted, non-dismissed deals worth pinging Discord about."""
+def filter_alert_candidates(listings, min_profit=None, flip_only=True, sent_map=None, triage_state=None,
+                            min_local_profit=None, require_high_confidence=True):
+    """Return new, high-confidence, un-alerted, non-dismissed deals worth pinging about."""
     floor = config.ALERT_MIN_PROFIT if min_profit is None else min_profit
+    local_floor = getattr(config, "ALERT_MIN_LOCAL_PROFIT", 140.0) if min_local_profit is None else min_local_profit
     sent = sent_map if sent_map is not None else load_sent()
     tri = triage_state if triage_state is not None else triage.load_triage()
 
     candidates = []
     for d in listings:
-        if d.get("profit", 0) < floor:
-            continue
         if flip_only and not d.get("flip_ready", True):
+            continue
+        if require_high_confidence:
+            conf = d.get("confidence")
+            if conf in ("low", "none"):
+                continue
+            if d.get("shipping_unknown"):
+                continue
+        lf = d.get("local_flip") or {}
+        part_ok = d.get("profit", 0) >= floor
+        local_ok = bool(lf.get("is_local_deal") and lf.get("local_profit", 0) >= local_floor)
+        if not (part_ok or local_ok):
             continue
         iid = d.get("item_id") or d.get("listing_url") or d.get("title")
         if triage.is_hidden(iid, d.get("price", 0), tri):
@@ -218,6 +270,7 @@ def filter_alert_candidates(listings, min_profit=None, flip_only=True, sent_map=
         if prev is not None and float(prev.get("price", 0)) <= float(d.get("price", 0)) + 0.01:
             continue  # already alerted at this price or lower
         candidates.append(d)
+    candidates.sort(key=lambda d: max(d.get("profit", 0), (d.get("local_flip") or {}).get("local_profit", 0)), reverse=True)
     return candidates
 
 
@@ -275,8 +328,15 @@ def check_and_send_alerts(listings, webhook_url=None, sent_path=ALERTS_FILE, tri
     return {"configured": True, "channels": channels, "candidates": len(candidates), "sent": len(sent_ids)}
 
 
-def start_background_poller(scan_fn):
-    """Start a daemon thread that polls eBay every ALERT_POLL_MINUTES and fires Discord alerts."""
+def alerts_configured():
+    return bool(
+        os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+        or (os.environ.get("ALERT_EMAIL_USER", "").strip() and os.environ.get("ALERT_EMAIL_APP_PASSWORD", "").strip())
+    )
+
+
+def start_background_poller(scan_fn=None):
+    """Start a daemon thread that polls fast-lane eBay deals + ending auctions and fires alerts."""
     global _POLLER_STARTED
     if _POLLER_STARTED:
         return False
@@ -284,14 +344,21 @@ def start_background_poller(scan_fn):
 
     def _loop():
         interval = max(60, int(config.ALERT_POLL_MINUTES * 60))
+        time.sleep(5)  # brief startup grace period instead of waiting a full interval
         while True:
-            time.sleep(interval)
             try:
-                (listings, errors, _), _ = scan_fn(refresh=True)
-                if not errors and listings:
-                    check_and_send_alerts(listings)
-            except Exception:
-                pass
+                usage = ebay_api.get_api_usage()
+                if usage["calls"] < usage["daily_limit"]:
+                    fast_listings, fast_errors = scanner.scan_fast_lane()
+                    if fast_errors:
+                        print(f"[deal-poller] fast-lane warnings: {fast_errors}")
+                    auction_listings = scan_ending_auctions_watchlist()
+                    combined = list(fast_listings) + list(auction_listings)
+                    if combined:
+                        check_and_send_alerts(combined)
+            except Exception as exc:
+                print(f"[deal-poller] poll error: {exc}")
+            time.sleep(interval)
 
     t = threading.Thread(target=_loop, name="deal-poller", daemon=True)
     t.start()
