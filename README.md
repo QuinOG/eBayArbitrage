@@ -1,42 +1,74 @@
 <div align="center">
 
-# PC Deal Desk (eBay Arbitrage)
+# PC Deal Desk
 
-**Python and Flask workbench for evaluating used PC hardware listings, scanning eBay Browse API deals with strict active Buy-It-Now pricing, managing personal part inventory, and planning local PC flips.**
+**Make a better call on your next used PC deal.**
 
-![Python](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white)
-![Flask 3.1](https://img.shields.io/badge/Flask-3.1-000000?style=flat-square&logo=flask&logoColor=white)
-![eBay Browse API](https://img.shields.io/badge/eBay-Browse_API-E53238?style=flat-square&logo=ebay&logoColor=white)
+Review listing evidence, set an offer ceiling, scan eBay, and plan builds around parts you own.
 
-[What it does](#what-it-does) · [Architecture](#architecture) · [Local setup](#local-setup) · [Usage](#usage) · [Configuration](#configuration) · [Testing](#testing)
+[![Tests](https://github.com/QuinOG/eBayArbitrage/actions/workflows/tests.yml/badge.svg)](https://github.com/QuinOG/eBayArbitrage/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-3.1-000000?logo=flask&logoColor=white)
+![eBay Browse API](https://img.shields.io/badge/eBay-Browse_API-E53238?logo=ebay&logoColor=white)
+
+[Features](#features) | [Screenshots](#screenshots) | [Local setup](#local-setup) | [Configuration](#configuration) | [Testing](#testing)
 
 </div>
 
----
+![PC Deal Desk showing GPU listing evidence and a private offer ceiling](docs/screenshots/deal-desk.png)
 
-## What it does
+PC Deal Desk is a local Python and Flask workbench for buying used PC hardware. Paste a marketplace listing or load an eBay item, separate stated parts from missing details, and work out what you can pay before contacting the seller.
 
-- **Deal desk (`/`):** Evaluate a used GPU or gaming PC before you buy. Save listings in browser storage, audit stated parts vs unknowns, set a private price ceiling, draft seller messages, and track personal pickup checks. Delivery notes are in [plans/012-pc-deal-desk.md](plans/012-pc-deal-desk.md).
-- **Automated deal scanner (`/scanner` and `GET /api/deals`):** Queries eBay's Browse API across CPU, Combo (30-day full pagination with DDR3 exclusion), Desktop, and GPU categories. Persists scan results to `data/scan_cache.json` so `/scanner` loads cached listings immediately, reuses unchanged active listings on incremental refresh, and drops ended listings.
-- **Strict active BIN pricing (`active_bin.py` & `prices.py`):** Combines `data/prices.csv` with a 7-day SQLite cache (`data/bin_cache.db`) of active used Buy-It-Now comps from eBay's Browse API (requiring at least 3 clean comps, trimming the lowest outlier when 5+ exist, and discounting 15% below the floor).
-- **Personal inventory & build planner (`/inventory`):** Track parts you own (`data/inventory.json`), generate local-flip PC build plans around your shelf, and cross-reference live eBay scanner listings that fill your missing slots.
-- **Single-listing evaluator (`/evaluate` and `POST /api/evaluate`):** Score any eBay listing URL, item ID, or pasted text with live editable part overrides and profit-ceiling calculation.
+## Features
 
-## Architecture
+| Workspace | What you can do |
+| --- | --- |
+| **Deal desk** | Review seller claims, flag unknown hardware, save deals in your browser, draft seller messages, and track pickup checks. |
+| **Costs & offer** | Set a private ceiling, account for purchase costs, and compare whole-PC resale with part-out estimates. |
+| **eBay scanner** | Filter CPU, combo, desktop, and GPU listings, inspect costs and estimated profit, then send a listing to the desk. Cached results load before background refresh. |
+| **Listing evaluator** | Score one eBay URL, item ID, or pasted listing. Edit part values and recalculate profit and your maximum price. |
+| **Inventory** | Track owned parts and acquisition costs, move purchased deals onto your shelf, and record completed builds. |
+| **Build planner** | Find suggested local PC builds around your inventory and match scanner listings to missing parts. |
 
-```mermaid
-flowchart LR
-  EBay["eBay Browse API (OAuth2)"] --> API["ebay_api.py (retries + 12h details cache)"]
-  API --> Scanner["scanner.py (filtering + incremental reuse)"]
-  EBay --> BIN["active_bin.py (strict -15% BIN floor + 7d SQLite cache)"]
-  CSV["data/prices.csv"] --> Prices["prices.py (exact + fallback + BIN cap)"]
-  BIN --> Prices
-  Prices --> Scanner
-  Scanner --> Flask["app.py (Flask + disk scan cache)"]
-  Inv["inventory.py (data/inventory.json)"] --> Flask
-  Flask --> UI["Desk (/), Scanner (/scanner), Evaluator (/evaluate), Inventory (/inventory)"]
-  Sold["collect_sold.py + data/sold_parser.py"] --> CSV
-```
+### How pricing works
+
+Part references come from `data/prices.csv`, with conservative caps from active used Buy-It-Now listings through the eBay Browse API. Active BIN pricing requires at least three clean comps, removes the lowest outlier when five or more exist, and applies a 15% discount below the floor. Results are cached in SQLite for seven days.
+
+Estimates depend on the listing evidence and values you enter. Missing models stay unknown. Active asking prices are not completed sales, and local flip estimates use static baselines.
+
+## Screenshots
+
+These captures show the current app in dark mode with synthetic listings, fictional prices, and demo inventory. They are examples of the workflow, not live deals or verified market values. Click an image to inspect it at full size.
+
+### Plan the offer
+
+Keep your budget and price ceiling private while accounting for pickup, repairs, and resale costs.
+
+![Costs and offer workspace with budget inputs and the maximum listing offer](docs/screenshots/costs-and-offer.png)
+
+### Scan eBay listings
+
+Compare listing costs and estimated parts value. The scanner also shows near misses when nothing clears your profit target.
+
+![eBay scanner showing category filters, scan metrics, and near-miss listings](docs/screenshots/scanner.png)
+
+### Evaluate one listing
+
+Inspect the extracted parts, adjust their values, and see the effect on profit and your price ceiling.
+
+![Listing evaluator showing a CPU, motherboard, and RAM bundle with editable values](docs/screenshots/evaluator.png)
+
+### Manage your shelf
+
+Track quantities, cost basis, and the parts available for your next build.
+
+![Inventory workspace showing demo parts and capital invested](docs/screenshots/inventory.png)
+
+### Find the next build
+
+Review suggested builds, missing components, and projected economics before buying more parts.
+
+![Build planner showing suggested PCs built around demo inventory](docs/screenshots/build-planner.png)
 
 ## Local setup
 
@@ -131,6 +163,25 @@ npm test
 
 `npm test` runs the Python unit/integration suite with branch coverage, JavaScript money and rendering checks, Playwright Chromium E2E journeys on loopback port `5012` (using synthetic fixtures and fake APIs), and targeted mutation checks. For focused runs use `npm run test:python`, `npm run test:unit`, `npm run test:e2e`, or `npm run test:mutations`. See [plans/013-test-plan.md](plans/013-test-plan.md) for test coverage details.
 
-## Limits
+## Architecture
 
-Known gaps are listed in [TO-DO](TO-DO).
+```mermaid
+flowchart LR
+  EBay["eBay Browse API (OAuth2)"] --> API["ebay_api.py (retries + 12h details cache)"]
+  API --> Scanner["scanner.py (filtering + incremental reuse)"]
+  EBay --> BIN["active_bin.py (strict -15% BIN floor + 7d SQLite cache)"]
+  CSV["data/prices.csv"] --> Prices["prices.py (exact + fallback + BIN cap)"]
+  BIN --> Prices
+  Prices --> Scanner
+  Scanner --> Flask["app.py (Flask + disk scan cache)"]
+  Inv["inventory.py (data/inventory.json)"] --> Flask
+  Flask --> UI["Desk (/), Scanner (/scanner), Evaluator (/evaluate), Inventory (/inventory)"]
+  Sold["collect_sold.py + data/sold_parser.py"] --> CSV
+```
+
+## Project notes
+
+- [Deal desk design](plans/012-pc-deal-desk.md)
+- [Test coverage and strategy](plans/013-test-plan.md)
+- [Sold-price data workflow](data/README.md)
+- [Known gaps and planned work](TO-DO)
