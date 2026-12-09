@@ -1,92 +1,135 @@
-# PC deal desk
+<div align="center">
 
-Evaluate a used GPU or gaming PC before you buy. Save a listing, identify parts and unknowns, compare upgrade or flip costs, draft seller messages, and keep your pickup checks separate from seller claims.
+# PC Deal Desk (eBay Arbitrage)
 
-The existing eBay scanner and evaluator remain available. Research, the feature matrix, access dependencies, money equations and demo cases are in [the delivery notes](plans/012-pc-deal-desk.md).
+**Python and Flask workbench for evaluating used PC hardware listings, scanning eBay Browse API deals with strict active Buy-It-Now pricing, managing personal part inventory, and planning local PC flips.**
 
-It uses only eBay's official Browse API, about 5,000 calls a day.
+![Python](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white)
+![Flask 3.1](https://img.shields.io/badge/Flask-3.1-000000?style=flat-square&logo=flask&logoColor=white)
+![eBay Browse API](https://img.shields.io/badge/eBay-Browse_API-E53238?style=flat-square&logo=ebay&logoColor=white)
 
-## Setup
+[What it does](#what-it-does) · [Architecture](#architecture) · [Local setup](#local-setup) · [Usage](#usage) · [Configuration](#configuration) · [Testing](#testing)
 
-1. Install the dependencies:
+</div>
 
-   ```
-   pip install -r requirements.txt
-   ```
+---
 
-2. Copy `.env.example` to `.env`.
-3. Fill in your eBay Production keys: `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET`.
+## What it does
 
-## Run
+- **Deal desk (`/`):** Evaluate a used GPU or gaming PC before you buy. Save listings in browser storage, audit stated parts vs unknowns, set a private price ceiling, draft seller messages, and track personal pickup checks. Delivery notes are in [plans/012-pc-deal-desk.md](plans/012-pc-deal-desk.md).
+- **Automated deal scanner (`/scanner` and `GET /api/deals`):** Queries eBay's Browse API across CPU, Combo (30-day full pagination with DDR3 exclusion), Desktop, and GPU categories. Persists scan results to `data/scan_cache.json` so `/scanner` loads cached listings immediately, reuses unchanged active listings on incremental refresh, and drops ended listings.
+- **Strict active BIN pricing (`active_bin.py` & `prices.py`):** Combines `data/prices.csv` with a 7-day SQLite cache (`data/bin_cache.db`) of active used Buy-It-Now comps from eBay's Browse API (requiring at least 3 clean comps, trimming the lowest outlier when 5+ exist, and discounting 15% below the floor).
+- **Personal inventory & build planner (`/inventory`):** Track parts you own (`data/inventory.json`), generate local-flip PC build plans around your shelf, and cross-reference live eBay scanner listings that fill your missing slots.
+- **Single-listing evaluator (`/evaluate` and `POST /api/evaluate`):** Score any eBay listing URL, item ID, or pasted text with live editable part overrides and profit-ceiling calculation.
 
-Start the web app:
+## Architecture
 
+```mermaid
+flowchart LR
+  EBay["eBay Browse API (OAuth2)"] --> API["ebay_api.py (retries + 12h details cache)"]
+  API --> Scanner["scanner.py (filtering + incremental reuse)"]
+  EBay --> BIN["active_bin.py (strict -15% BIN floor + 7d SQLite cache)"]
+  CSV["data/prices.csv"] --> Prices["prices.py (exact + fallback + BIN cap)"]
+  BIN --> Prices
+  Prices --> Scanner
+  Scanner --> Flask["app.py (Flask + disk scan cache)"]
+  Inv["inventory.py (data/inventory.json)"] --> Flask
+  Flask --> UI["Desk (/), Scanner (/scanner), Evaluator (/evaluate), Inventory (/inventory)"]
+  Sold["collect_sold.py + data/sold_parser.py"] --> CSV
 ```
+
+## Local setup
+
+### Prerequisites
+
+- Python 3
+- An eBay Developer Production keyset (`EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET`)
+
+### Install and configure
+
+1. Clone the repository and install dependencies:
+
+```bash
+git clone https://github.com/QuinOG/eBayArbitrage.git
+cd eBayArbitrage
+pip install -r requirements.txt
+```
+
+2. Copy `.env.example` to `.env` and add your eBay credentials:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `EBAY_CLIENT_ID` | Yes | eBay Production application client ID. |
+| `EBAY_CLIENT_SECRET` | Yes | eBay Production application client secret. |
+| `FLASK_DEBUG` | No | Set to `1` to enable Flask debug mode. |
+
+## Usage
+
+### Web application
+
+```bash
 python app.py
 ```
 
-Then open http://127.0.0.1:5000.
+- `http://127.0.0.1:5000/` — **PC Deal Desk** (paste Facebook Marketplace or eBay listings, load demo cases, save deals locally in browser storage).
+- `http://127.0.0.1:5000/scanner` — **Deal Scanner** (instant cached load with background incremental refresh, 30-day Combo pagination, and **Review in deal desk** handoff).
+- `http://127.0.0.1:5000/evaluate` — **Listing Evaluator** (score one eBay link or pasted listing with editable part values).
+- `http://127.0.0.1:5000/inventory` — **Inventory & Build Planner** (manage owned parts, view suggested local-flip builds, and match live eBay listings to your shelf).
 
-The home page is the deal desk. Paste a Facebook Marketplace link and listing text, or load an eBay item using your configured access. Facebook links are stored as references and never fetched. Use **Load vague PC** and **Load used GPU** to try the two labeled demo cases. Click **Save deal** to keep a record in this browser. Saved records include private budgets, notes and checks. Browser storage is not an account or cross-device backup.
+The disputed RTX 4090 legacy reference is withheld by `config.PRICE_REVIEWS` and counted as $0 until you enter a verified estimate in the deal desk.
 
-Open http://127.0.0.1:5000/scanner for the existing scan. Its **Review in deal desk** action carries a listing snapshot into the desk. The scanner's reference spread excludes selling fees, repairs and pickup costs; enter them in the desk before deciding.
+### CLI utilities
 
-The Combo search loads every available page of active US fixed-price listings in eBay's Motherboard & CPU Combos category (131511), posted in the past 30 days. Other categories keep their newest-page, four-hour search. Confirmed DDR3 combos are excluded using the title, item specifics, description, or identified CPU/board platform. Unknown memory types remain visible for review. Auctions and listings in other countries or categories are outside this search.
+| Command | Action |
+| --- | --- |
+| `python scanner.py` | Runs a scan and prints matching deals to the terminal. |
+| `python check_categories.py` | Validates the eBay category IDs in `config.py` against eBay's Taxonomy API. |
+| `python collect_sold.py` | Refreshes sold-price data on Windows (supports part names, `--days`, `--start-page`, and `--build-only`). |
 
-The scanner opens with Combo selected and no profit minimum, so every analyzed combo is visible. Use the category checkboxes and Min profit control to narrow the results.
+See [data/README.md](data/README.md) for sold-price collection workflow details.
 
-Scan coverage shows analyzed counts, excluded DDR3 listings, unavailable details, unverified dates, and whether pagination completed. eBay limits a search to 10,000 results; reaching that limit or an API failure is reported as incomplete. See the [Browse API specification](https://developer.ebay.com/api-docs/master/buy/browse/openapi/3/buy_browse_v1_oas3.json) and [date filters](https://www.developer.ebay.com/api-docs/buy/ref-buy-browse-filters.html). The first month-long scan may take several minutes because listing details cost one API request each. Details are cached for 12 hours.
+### Private remote test
 
-The disputed RTX 4090 legacy reference is withheld by `config.PRICE_REVIEWS`. Its $3,062.19 median came from 33 records not marked best offer, out of 54 exported records. Best-offer records were excluded from that median. These records do not establish a current resale price. Historical files remain intact. The app counts its reference contribution as $0, flags it for review, and requires a manual verified estimate.
+`serve_remote.py` runs the app through Waitress on `127.0.0.1:5001` with HTTP Basic authentication on every route. Keep credentials in the ignored `.remote-test/` directory:
 
-Scans are cached for 90 seconds. To get fresh results, click **Refresh** on the scanner page.
-
-Command-line scan: `python scanner.py`. Category check: `python check_categories.py`.
-
-Debug mode (auto-reload and the in-browser debugger) is off by default. To turn it on in PowerShell, run `$env:FLASK_DEBUG="1"` before `python app.py`. Keep it off on any shared network.
-
-## Private remote test
-
-`serve_remote.py` runs the app through Waitress on `127.0.0.1:5001`, with HTTP Basic authentication on every page, asset and API route. It requires a JSON credentials file containing `username` and `password` and refuses blank credentials. Keep that file in the ignored `.remote-test/` directory, separate from eBay credentials.
-
-```
+```bash
 python serve_remote.py --credentials-file .remote-test/access.json
 ```
 
-For remote browser testing, tunnel only this protected port through HTTPS. The temporary Cloudflare test link runs from this machine and stops when its tunnel process exits or the machine sleeps. Saved deals remain local to the browser and URL used for testing. A replacement tunnel URL has separate browser storage.
+## Configuration
 
-Local test runtime files are `.remote-test/preview.pid`, `.remote-test/tunnel.pid`, and the corresponding logs. Stop these specific processes to end remote access. The ordinary `python app.py` server remains local and separate.
+Tune scan thresholds, buyer location, and strict active BIN settings in `config.py`:
 
-## The evaluate page
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `SALES_TAX_RATE` | `0.075` | Sales tax rate added to listing cost. |
+| `TAX_ON_SHIPPING` | `True` | Applies sales tax to shipping cost when `True`. |
+| `MIN_PROFIT` | `20.00` | Minimum dollar profit required to include a deal. |
+| `SEARCHES` | CPU `164`, Combo `131511`, Desktop `179`, GPU `27386` | eBay category IDs queried during each scan. |
+| `LISTINGS_PER_SEARCH` | `50` | Maximum listings fetched per non-paginated category. |
+| `MAX_LISTING_AGE_HOURS` | `4` | Filters listings older than this threshold (Combo uses 30 days). |
+| `ITEM_LOCATION_COUNTRY` | `US` | Country filter for eBay Browse API queries. |
+| `BUYER_ZIP` | `32607` | Buyer ZIP code used for shipping estimates. |
+| `SCAN_CACHE_SECONDS` | `90` | Freshness window before background refresh triggers on `/scanner`. |
+| `ACTIVE_BIN_DISCOUNT` | `0.15` | Conservative discount applied below clean active BIN floors. |
+| `ACTIVE_BIN_MIN_COMPS` | `3` | Minimum clean active BIN comps required to price a part. |
 
-Open http://127.0.0.1:5000/evaluate to score one listing. Enter a listing link, or enter the details by hand. The server finds the parts and their values. You can then edit the values, add or remove parts, and change the price. The page recalculates in your browser as you edit.
-
-## Settings
-
-Settings live in `config.py`.
-
-## Tests
+## Testing
 
 Install test dependencies once:
 
-```
+```bash
 python -m pip install -r requirements-dev.txt
 npm ci
 npx playwright install chromium
 npm test
 ```
 
-`npm test` runs the Python unit/integration suite with branch coverage, JavaScript money and rendering checks, real Chromium journeys, and three targeted mutation checks. It starts its own loopback fixture server on port 5012 and refuses to reuse a running server there. It uses fake eBay credentials and a fake HTTP API, synthetic prices, temporary cache files, and fresh browser contexts. The real app on port 5000 and your saved deals are separate. No tests collect live sold data or send seller messages.
-
-For focused runs use `npm run test:python`, `npm run test:unit`, `npm run test:e2e`, or `npm run test:mutations`. Browser failures retain traces in the OS temporary directory under `deal-desk-e2e-results`. `E2E_PORT` can select a different unused fixture port. The risk matrix, original failures and verification limits are in [the test plan](plans/013-test-plan.md). GitHub Actions is configured for Windows and Ubuntu; hosted CI needs an actual push to run.
-
-If unreadable saved deals are encountered, the next successful save preserves the original browser data under a `pc-deal-desk-v1-recovery-...` localStorage key before writing the usable records. If the recovery write fails, the original saved data is left intact and the save reports an error. Recovery copies remain in that browser and origin.
-
-## Price data
-
-The price data and how to refresh it are in [data/README.md](data/README.md).
-
-Legacy CSV prices lack individual sale dates and source URLs. The desk labels them as undated references and never auto-fills resale estimates from them. Enter comp sources, dates, conditions and asking versus reported sold prices manually. Live sold history, extra marketplace feeds, alerts and seller messaging require their own verified capabilities and approved access. This release sends no seller messages and makes no binding offers.
+`npm test` runs the Python unit/integration suite with branch coverage, JavaScript money and rendering checks, Playwright Chromium E2E journeys on loopback port `5012` (using synthetic fixtures and fake APIs), and targeted mutation checks. For focused runs use `npm run test:python`, `npm run test:unit`, `npm run test:e2e`, or `npm run test:mutations`. See [plans/013-test-plan.md](plans/013-test-plan.md) for test coverage details.
 
 ## Limits
 
