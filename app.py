@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import threading
@@ -16,19 +17,81 @@ from ebay_api import get_item
 from scanner import MANUAL_SEARCH, PART_NAMES, price_text, scan_all, score_listing
 
 app = Flask(__name__)
+SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "scan_cache.json")
 SCAN_CACHE = {"at": 0.0, "result": None}
 SCAN_LOCK = threading.Lock()  # Concurrent requests can share a scan.
 
 
+def _disk_cache_enabled():
+    # Keep unit tests (mocked scan_all) and the E2E fake server isolated from local disk cache.
+    if app.testing or os.environ.get("DISABLE_DISK_SCAN_CACHE"):
+        return False
+    import ebay_api, scanner
+    if scan_all is not scanner.scan_all:
+        return False
+    return "api.ebay.com" in ebay_api.BROWSE_URL
+
+
+def _load_disk_scan_cache():
+    if not _disk_cache_enabled() or not os.path.exists(SCAN_CACHE_FILE):
+        return None
+    try:
+        with open(SCAN_CACHE_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict) or not isinstance(raw.get("listings"), list):
+            return None
+        return (raw["listings"], raw.get("errors") or [], raw.get("coverage") or []), float(raw.get("at") or 0.0)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _save_disk_scan_cache(result, scanned_at):
+    if not _disk_cache_enabled():
+        return
+    listings, errors, reports = result
+    if errors:
+        return
+    try:
+        os.makedirs(os.path.dirname(SCAN_CACHE_FILE), exist_ok=True)
+        tmp = SCAN_CACHE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"at": scanned_at, "listings": listings, "errors": errors, "coverage": reports}, f)
+        os.replace(tmp, SCAN_CACHE_FILE)
+    except OSError:
+        pass
+
+
+def get_cached_only():
+    """Return existing memory or disk scan cache immediately without hitting eBay."""
+    with SCAN_LOCK:
+        if SCAN_CACHE["result"] is not None:
+            return SCAN_CACHE["result"], SCAN_CACHE["at"]
+        loaded = _load_disk_scan_cache()
+        if loaded is not None:
+            SCAN_CACHE["result"], SCAN_CACHE["at"] = loaded
+            return loaded
+        return None, 0.0
+
+
 def cached_scan(refresh=False):
     with SCAN_LOCK:
+        if SCAN_CACHE["result"] is None:
+            loaded = _load_disk_scan_cache()
+            if loaded is not None:
+                SCAN_CACHE["result"], SCAN_CACHE["at"] = loaded
         fresh = time.time() - SCAN_CACHE["at"] < config.SCAN_CACHE_SECONDS
         if refresh or not fresh or SCAN_CACHE["result"] is None:
+            previous_listings = SCAN_CACHE["result"][0] if SCAN_CACHE["result"] else None
             reports = []
-            listings, errors = scan_all(reports=reports)
+            if previous_listings and _disk_cache_enabled():
+                listings, errors = scan_all(reports=reports, previous_listings=previous_listings)
+            else:
+                listings, errors = scan_all(reports=reports)
             scanned_at = time.time()
             SCAN_CACHE["at"] = scanned_at
             SCAN_CACHE["result"] = None if errors else (listings, errors, reports)
+            if not errors:
+                _save_disk_scan_cache((listings, errors, reports), scanned_at)
             return (listings, errors, reports), scanned_at
         return SCAN_CACHE["result"], SCAN_CACHE["at"]
 
@@ -63,6 +126,22 @@ def scanner_page():
 @app.route("/api/deals")
 def api_deals():
     refresh = request.args.get("refresh") == "1"
+    cached_only = request.args.get("cached") == "1"
+    if cached_only and not refresh:
+        res, at = get_cached_only()
+        if res is not None:
+            listings, errors, reports = res
+            stale = (time.time() - at) >= config.SCAN_CACHE_SECONDS
+            return jsonify({
+                "listings": listings,
+                "errors": errors,
+                "scanned_at": at,
+                "min_profit": config.MIN_PROFIT,
+                "searches": [s["name"] for s in config.SEARCHES],
+                "coverage": reports,
+                "cached": True,
+                "stale": stale,
+            })
     (listings, errors, reports), at = cached_scan(refresh)
     return jsonify({
         "listings": listings,  # every scanned listing, sorted by profit (highest first)
@@ -71,6 +150,8 @@ def api_deals():
         "min_profit": config.MIN_PROFIT,
         "searches": [s["name"] for s in config.SEARCHES],
         "coverage": reports,
+        "cached": False,
+        "stale": False,
     })
 
 

@@ -809,15 +809,24 @@ def ddr3_combo(listing):
     return False
 
 
-def scan_all(reports=None):
-    """Run every search in config.SEARCHES. Returns (scored listings sorted by profit, error messages)."""
+def scan_all(reports=None, previous_listings=None):
+    """Run every search in config.SEARCHES. Returns (scored listings sorted by profit, error messages).
+    When previous_listings is provided, unchanged active listings (same search, item_id, price,
+    shipping) reuse their cached scored record instead of re-fetching details and re-scoring,
+    while ended/sold listings that no longer appear in active search results are dropped."""
     from concurrent.futures import ThreadPoolExecutor
     from ebay_api import get_details, save_details_cache, search_listings  # here so tests run without API keys
+
+    prev_index = {}
+    for prev in (previous_listings or []):
+        iid = prev.get("item_id")
+        if iid:
+            prev_index[(prev.get("search"), iid)] = prev
 
     scored, errors = [], []
     reports = reports if reports is not None else []
     for search in config.SEARCHES:
-        report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0}
+        report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0, "reused": 0}
         reports.append(report)
         try:
             listings = search_listings(search["category_id"], age_hours=search.get("age_hours"),
@@ -833,16 +842,32 @@ def scan_all(reports=None):
 
         # Skip obvious DDR3 platforms before spending a detail API request.
         listings = [listing for listing in listings if not exclude_old_combo(listing)]
-        if search.get("details"):
+
+        # Reuse unchanged listings from the previous scan (skips detail calls and re-scoring).
+        fresh_listings = []
+        for listing in listings:
+            iid = listing.get("item_id")
+            prev = prev_index.get((search["name"], iid)) if iid else None
+            if (prev is not None
+                    and prev.get("price") == listing.get("price")
+                    and prev.get("shipping") == (listing.get("shipping") or 0.0)
+                    and prev.get("title") == listing.get("title")):
+                reused = {**prev, "post_date": listing.get("post_date", prev.get("post_date", ""))}
+                scored.append(reused)
+                report["reused"] += 1
+            else:
+                fresh_listings.append(listing)
+
+        if search.get("details") and fresh_listings:
             # Read the description too, 8 listings at a time. Titles often leave out the RAM or GPU.
             with ThreadPoolExecutor(max_workers=8) as pool:
-                details = pool.map(lambda l: get_details(l["item_id"]) if l.get("item_id") else {}, listings)
-                listings = [{**l, **d} for l, d in zip(listings, details)]
-            report["details_failed"] = sum(not (l.get("specifics") or l.get("description")) for l in listings)
-            listings = [listing for listing in listings if not exclude_old_combo(listing)]
-        report["analyzed"] = len(listings)
+                details = pool.map(lambda l: get_details(l["item_id"]) if l.get("item_id") else {}, fresh_listings)
+                fresh_listings = [{**l, **d} for l, d in zip(fresh_listings, details)]
+            report["details_failed"] = sum(not (l.get("specifics") or l.get("description")) for l in fresh_listings)
+            fresh_listings = [listing for listing in fresh_listings if not exclude_old_combo(listing)]
+        report["analyzed"] = report["reused"] + len(fresh_listings)
         errors.extend(f"{search['name']}: {warning}" for warning in report.get("warnings", []))
-        for listing in listings:
+        for listing in fresh_listings:
             result = score_listing(listing, search)
             if search.get("details") and not (listing.get("specifics") or listing.get("description")):
                 result["flags"].append("Item details unavailable. Parts and memory type checked from title only.")

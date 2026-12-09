@@ -15,8 +15,10 @@ data/ram_capacity_table.csv
 data/raw/
 data/prices_backup_*.csv
 
-# Item descriptions saved by the scanner (ebay_api.py)
+# Item descriptions and runtime caches saved by the scanner
 data/details_cache.json
+data/bin_cache.db
+data/scan_cache.json
 
 # Local design checker reports and browser captures
 .taste-skill/

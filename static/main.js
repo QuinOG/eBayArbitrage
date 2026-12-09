@@ -298,27 +298,29 @@ document.addEventListener("DOMContentLoaded", async function () {
     firstRender = false;
   }
 
-  try {
-    const refresh = location.search.includes("refresh=1");
-    const response = await fetch(refresh ? "/api/deals?refresh=1" : "/api/deals");
-    const data = await response.json();
+  let filtersInitialized = false;
+
+  function applyScanData(data) {
     scannedAt = new Date(data.scanned_at * 1000);
     listings = data.listings.map((d, i) => ({ ...d, _key: i }));
     configMin = data.min_profit;
-    // Start the dropdown at the minimum profit from config.py.
     const configValue = String(data.min_profit);
     if (![...minProfitSelect.options].some(o => o.value === configValue)) {
       minProfitSelect.add(new Option("$" + configValue, configValue), 0);
     }
-    minProfitSelect.value = "all";
-    searchFilters.innerHTML = data.searches
-      .map(s => `<label><input type="checkbox" value="${esc(s)}"${s === "Combo" || !data.searches.includes("Combo") ? " checked" : ""}>${esc(s)}</label>`)
-      .join("");
+    if (!filtersInitialized) {
+      minProfitSelect.value = "all";
+      searchFilters.innerHTML = data.searches
+        .map(s => `<label><input type="checkbox" value="${esc(s)}"${s === "Combo" || !data.searches.includes("Combo") ? " checked" : ""}>${esc(s)}</label>`)
+        .join("");
+      filtersInitialized = true;
+    }
     errorsBox.innerHTML = data.errors.map(e => `<p class="error">${esc(e)}</p>`).join("");
     $("coverage").textContent = (data.coverage || []).map(r => {
       const window = r.age_hours === 720 ? "past 30 days" : `past ${r.age_hours || 4} hours`;
       const scope = r.name === "Combo" ? `${r.pages || 0} pages` : "newest page";
       return `${r.name}, ${window}, ${scope}: ${(r.fetched || 0).toLocaleString()} fetched, ${(r.analyzed || 0).toLocaleString()} analyzed` +
+        (r.reused ? `, ${r.reused} cached` : "") +
         (r.excluded_ddr3 ? `, ${r.excluded_ddr3} DDR3 excluded` : "") +
         (r.details_failed ? `, ${r.details_failed} without details` : "") +
         (r.invalid_listings ? `, ${r.invalid_listings} invalid listings skipped` : "") +
@@ -331,7 +333,40 @@ document.addEventListener("DOMContentLoaded", async function () {
     dealsCount.hidden = false;
     container.hidden = false;
     render();
-    if (refresh) history.replaceState(null, "", location.pathname);
+  }
+
+  let refreshing = false;
+  async function refreshInBackground(force = false) {
+    if (refreshing) return;
+    refreshing = true;
+    const btn = $("refresh");
+    btn.disabled = true;
+    const prevSummary = summary.textContent;
+    summary.textContent = prevSummary ? `${prevSummary} · Checking for new listings...` : "Checking for new listings...";
+    try {
+      const res = await fetch(force ? "/api/deals?refresh=1" : "/api/deals");
+      const fresh = await res.json();
+      applyScanData(fresh);
+    } catch (err) {
+      console.error("Background refresh failed:", err);
+      summary.textContent = prevSummary || "Refresh failed";
+    } finally {
+      btn.disabled = false;
+      refreshing = false;
+    }
+  }
+
+  try {
+    const forceRefresh = location.search.includes("refresh=1");
+    // Load cached listings immediately when available so navigating to Scanner is instant.
+    const response = await fetch(forceRefresh ? "/api/deals?refresh=1" : "/api/deals?cached=1");
+    const data = await response.json();
+    applyScanData(data);
+    if (forceRefresh) {
+      history.replaceState(null, "", location.pathname);
+    } else if (data.cached && data.stale) {
+      refreshInBackground(true);
+    }
   } catch (err) {
     console.error("Error loading deals:", err);
     loadingScreen.innerHTML = '<p class="error">Couldn\'t load deals. Check the terminal running app.py.</p>';
@@ -339,7 +374,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   [hideLow, minProfitSelect, sortSelect].forEach(el => el.addEventListener("change", render));
   searchFilters.addEventListener("change", render);
-  $("refresh").addEventListener("click", () => { location.href = "/scanner?refresh=1"; });
+  $("refresh").addEventListener("click", () => { refreshInBackground(true); });
 
   // Redraw the chart at the new width.
   let resizeTimer;
