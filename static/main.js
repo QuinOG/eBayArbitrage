@@ -53,8 +53,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   function partLine(p) {
     let source = p.kind;
     if (p.kind === "fallback") source = `fallback: ${p.priced_as}`;
-    const high = p.confidence === "high";
-    const data = p.kind === "no data" ? "no sold data" : `${p.sales} sold · ${p.confidence} · ${source}`;
+    const high = p.confidence === "high" || p.confidence === "medium";
+    const data = p.kind === "no data"
+      ? "no sold data"
+      : p.kind === "active_bin"
+        ? `${p.sales} active BIN · ${p.confidence} · strict floor`
+        : `${p.sales} sold · ${p.confidence} · ${source}`;
     return `
       <li class="part ${high ? "" : "low-row"}">
         <span class="l-name">${esc(p.model)}<small>${esc(p.name)} · ${esc(data)}</small></span>
@@ -99,6 +103,7 @@ document.addEventListener("DOMContentLoaded", async function () {
           ${line("Margin", margin, "margin")}
         </ul>
         ${flags}
+        <button type="button" class="open-desk" data-key="${d._key}">Review in deal desk</button>
       </article>`;
     return wrap;
   }
@@ -120,8 +125,14 @@ document.addEventListener("DOMContentLoaded", async function () {
     $("headline").innerHTML =
       `<span class="n">${n}</span> of <span class="n">${pool.length}</span> listings ${n === 1 ? "clears" : "clear"} <span class="n">$${dm}</span> profit`;
     $("hero-sub").innerHTML = n
-      ? `Buy ${n === 1 ? "it" : `all ${n}`} for <span class="n">${money(spend)}</span> with shipping and tax, and keep <span class="n accent">${money(profit)}</span>`
+      ? `Estimated cost <span class="n">${money(spend)}</span> with shipping and tax. Reference spread <span class="n accent">${money(profit)}</span> before resale fees, repairs and pickup. Review a listing in the deal desk before buying.`
       : `Nothing clears your minimum. Lower it or include more searches.`;
+
+    const best = pool.length ? Math.max(...pool.map(d => d.profit)) : null;
+    if ($("kpi-scanned")) $("kpi-scanned").textContent = String(pool.length);
+    if ($("kpi-clearing")) $("kpi-clearing").textContent = String(n);
+    if ($("kpi-top")) $("kpi-top").textContent = best === null ? "—" : money(best);
+    if ($("kpi-spend")) $("kpi-spend").textContent = n ? money(spend) : "$0.00";
   }
 
   // ------------------------------------------------------------------
@@ -246,6 +257,14 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (card) chart.querySelector(`.pt[data-key="${card.dataset.key}"]`)?.classList.add("on");
   });
   container.addEventListener("mouseleave", () => chart.querySelectorAll(".pt.on").forEach(p => p.classList.remove("on")));
+  container.addEventListener("click", e => {
+    const button = e.target.closest(".open-desk");
+    if (!button) return;
+    try {
+      sessionStorage.setItem("pc-deal-desk-import", JSON.stringify(byKey(button.dataset.key)));
+      location.href = "/";
+    } catch (error) { alert("Browser storage is blocked. Open the deal desk and paste the listing text instead."); }
+  });
 
   // ------------------------------------------------------------------
   function render() {
@@ -279,30 +298,75 @@ document.addEventListener("DOMContentLoaded", async function () {
     firstRender = false;
   }
 
-  try {
-    const refresh = location.search.includes("refresh=1");
-    const response = await fetch(refresh ? "/api/deals?refresh=1" : "/api/deals");
-    const data = await response.json();
+  let filtersInitialized = false;
+
+  function applyScanData(data) {
     scannedAt = new Date(data.scanned_at * 1000);
     listings = data.listings.map((d, i) => ({ ...d, _key: i }));
     configMin = data.min_profit;
-    // Start the dropdown at the minimum profit from config.py.
     const configValue = String(data.min_profit);
     if (![...minProfitSelect.options].some(o => o.value === configValue)) {
       minProfitSelect.add(new Option("$" + configValue, configValue), 0);
     }
-    minProfitSelect.value = configValue;
-    searchFilters.innerHTML = data.searches
-      .map(s => `<label><input type="checkbox" value="${esc(s)}" checked>${esc(s)}</label>`)
-      .join("");
+    if (!filtersInitialized) {
+      minProfitSelect.value = "all";
+      searchFilters.innerHTML = data.searches
+        .map(s => `<label><input type="checkbox" value="${esc(s)}"${s === "Combo" || !data.searches.includes("Combo") ? " checked" : ""}>${esc(s)}</label>`)
+        .join("");
+      filtersInitialized = true;
+    }
     errorsBox.innerHTML = data.errors.map(e => `<p class="error">${esc(e)}</p>`).join("");
+    $("coverage").textContent = (data.coverage || []).map(r => {
+      const window = r.age_hours === 720 ? "past 30 days" : `past ${r.age_hours || 4} hours`;
+      const scope = r.name === "Combo" ? `${r.pages || 0} pages` : "newest page";
+      return `${r.name}, ${window}, ${scope}: ${(r.fetched || 0).toLocaleString()} fetched, ${(r.analyzed || 0).toLocaleString()} analyzed` +
+        (r.reused ? `, ${r.reused} cached` : "") +
+        (r.excluded_ddr3 ? `, ${r.excluded_ddr3} DDR3 excluded` : "") +
+        (r.details_failed ? `, ${r.details_failed} without details` : "") +
+        (r.invalid_listings ? `, ${r.invalid_listings} invalid listings skipped` : "") +
+        (r.date_unknown ? `, ${r.date_unknown} dates unverified` : "") +
+        (r.complete ? ", search complete" : ", partial coverage");
+    }).join(". ") + ". Active US fixed-price listings. Parts reference values are estimates, not guaranteed resale proceeds.";
     loadingScreen.hidden = true;
     hero.hidden = false;
     overview.hidden = false;
     dealsCount.hidden = false;
     container.hidden = false;
     render();
-    if (refresh) history.replaceState(null, "", location.pathname);
+  }
+
+  let refreshing = false;
+  async function refreshInBackground(force = false) {
+    if (refreshing) return;
+    refreshing = true;
+    const btn = $("refresh");
+    btn.disabled = true;
+    const prevSummary = summary.textContent;
+    summary.textContent = prevSummary ? `${prevSummary} · Checking for new listings...` : "Checking for new listings...";
+    try {
+      const res = await fetch(force ? "/api/deals?refresh=1" : "/api/deals");
+      const fresh = await res.json();
+      applyScanData(fresh);
+    } catch (err) {
+      console.error("Background refresh failed:", err);
+      summary.textContent = prevSummary || "Refresh failed";
+    } finally {
+      btn.disabled = false;
+      refreshing = false;
+    }
+  }
+
+  try {
+    const forceRefresh = location.search.includes("refresh=1");
+    // Load cached listings immediately when available so navigating to Scanner is instant.
+    const response = await fetch(forceRefresh ? "/api/deals?refresh=1" : "/api/deals?cached=1");
+    const data = await response.json();
+    applyScanData(data);
+    if (forceRefresh) {
+      history.replaceState(null, "", location.pathname);
+    } else if (data.cached && data.stale) {
+      refreshInBackground(true);
+    }
   } catch (err) {
     console.error("Error loading deals:", err);
     loadingScreen.innerHTML = '<p class="error">Couldn\'t load deals. Check the terminal running app.py.</p>';
@@ -310,7 +374,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   [hideLow, minProfitSelect, sortSelect].forEach(el => el.addEventListener("change", render));
   searchFilters.addEventListener("change", render);
-  $("refresh").addEventListener("click", () => { location.href = "/?refresh=1"; });
+  $("refresh").addEventListener("click", () => { refreshInBackground(true); });
 
   // Redraw the chart at the new width.
   let resizeTimer;

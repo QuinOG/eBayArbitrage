@@ -229,6 +229,20 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function recalc() {
+    // A blank or negative price or shipping, or a negative part value, would fake a cheaper listing.
+    const amounts = [...result.querySelectorAll("#part_rows .value, #r_price, #r_shipping")];
+    const invalid = amounts.filter(input => (input.value === "" && !input.classList.contains("value"))
+      || !input.validity.valid || Number(input.value) < 0);
+    amounts.forEach(input => invalid.includes(input) ? input.setAttribute("aria-invalid", "true") : input.removeAttribute("aria-invalid"));
+    if (invalid.length) {
+      result.querySelector("#profit").textContent = "—";
+      result.querySelector("#profit").className = "num bad";
+      result.querySelector("#tax").textContent = "—";
+      result.querySelector("#stamp").outerHTML = '<div id="stamp"></div>';
+      result.querySelector("#spread").innerHTML = "";
+      result.querySelector("#max_price").textContent = "enter a price, shipping and part values of 0 or more";
+      return;
+    }
     const value = [...result.querySelectorAll("#part_rows .value")].reduce((sum, input) => sum + num(input), 0);
     const price = num(result.querySelector("#r_price"));
     const shipping = num(result.querySelector("#r_shipping"));

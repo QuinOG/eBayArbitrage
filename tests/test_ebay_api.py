@@ -2,6 +2,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -103,3 +104,73 @@ class CacheTest(unittest.TestCase):
         ), mock.patch.dict(ebay_api.DETAILS_CACHE, entries, clear=True):
             ebay_api.save_details_cache()
             self.assertEqual(set(ebay_api.DETAILS_CACHE), {"fresh"})
+
+
+class PaginationTest(unittest.TestCase):
+    def item(self, item_id, age_days=1):
+        return {"legacyItemId": item_id, "itemId": f"v1|{item_id}|0", "title": "Combo",
+                "itemCreationDate": (datetime.now(timezone.utc) - timedelta(days=age_days)).isoformat(),
+                "price": {"value": "100"}}
+
+    def response(self, items, next_page=False, total=3):
+        body = {"itemSummaries": items, "total": total}
+        if next_page:
+            body["next"] = "https://api.ebay.com/next"
+        return SimpleNamespace(status_code=200, json=lambda: body)
+
+    @mock.patch("ebay_api.api_headers", return_value={})
+    @mock.patch("ebay_api.request_with_retry")
+    def test_all_pages_deduplicate_and_enforce_month(self, request, headers):
+        request.side_effect = [self.response([self.item("1"), self.item("2")], True),
+                               self.response([self.item("2"), self.item("3", 31)])]
+        report = {}
+        rows = ebay_api.search_listings("131511", age_hours=720, paginate=True, report=report)
+        self.assertEqual([row["item_id"] for row in rows], ["1", "2"])
+        self.assertEqual([call.kwargs["params"]["offset"] for call in request.call_args_list], [0, 200])
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["pages"], 2)
+        self.assertIn("itemStartDate:[", request.call_args.kwargs["params"]["filter"])
+        self.assertNotIn("..", request.call_args.kwargs["params"]["filter"])
+
+    @mock.patch("ebay_api.api_headers", return_value={})
+    @mock.patch("ebay_api.request_with_retry")
+    def test_later_failure_keeps_results_and_marks_incomplete(self, request, headers):
+        request.side_effect = [self.response([self.item("1")], True), requests.ConnectionError("offline")]
+        report = {}
+        rows = ebay_api.search_listings("131511", age_hours=720, paginate=True, report=report)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(report["complete"])
+        self.assertIn("offset 200", report["warnings"][0])
+
+    @mock.patch("ebay_api.api_headers", return_value={})
+    @mock.patch("ebay_api.request_with_retry")
+    def test_search_cap_is_visible(self, request, headers):
+        with mock.patch.object(ebay_api.config, "COMBO_PAGE_SIZE", 200):
+            request.side_effect = [self.response([self.item(str(i))], True, 10001) for i in range(50)]
+            report = {}
+            rows = ebay_api.search_listings("131511", age_hours=720, paginate=True, report=report)
+        self.assertEqual(request.call_count, 50)
+        self.assertFalse(report["complete"])
+        self.assertIn("10,000", report["warnings"][0])
+
+    @mock.patch("ebay_api.api_headers", return_value={})
+    @mock.patch("ebay_api.request_with_retry")
+    def test_missing_dates_disclosed_and_repeated_page_stops(self, request, headers):
+        item = self.item("1")
+        item.pop("itemCreationDate")
+        request.side_effect = [self.response([item], True), self.response([item], True)]
+        report = {}
+        rows = ebay_api.search_listings("131511", age_hours=720, paginate=True, report=report)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(report["date_unknown"], 1)
+        self.assertFalse(report["complete"])
+        self.assertIn("repeated", report["warnings"][0])
+
+    @mock.patch("ebay_api.api_headers", return_value={})
+    @mock.patch("ebay_api.request_with_retry")
+    def test_missing_next_link_cannot_hide_truncated_results(self, request, headers):
+        request.return_value = self.response([self.item("1")], total=10001)
+        report = {}
+        ebay_api.search_listings("131511", age_hours=720, paginate=True, report=report)
+        self.assertFalse(report["complete"])
+        self.assertIn("reported total", report["warnings"][0])

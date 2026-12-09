@@ -1,0 +1,21 @@
+[run]
+branch = True
+source = .
+omit =
+    tests/*
+    node_modules/*
+    .venv/*
+    venv/*
+
+[report]
+include =
+    app.py
+    scanner.py
+    deal_desk.py
+    ebay_api.py
+    prices.py
+    data/sold_parser.py
+    collect_sold.py
+    check_categories.py
+    serve_remote.py
+show_missing = True

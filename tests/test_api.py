@@ -23,13 +23,13 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        scan_all.assert_called_once_with()
+        scan_all.assert_called_once_with(reports=[])
         self.assertEqual(first.get_json()["scanned_at"], second.get_json()["scanned_at"])
 
     @mock.patch("app.scan_all", return_value=([], []))
     def test_deals_refresh_bypasses_cache(self, scan_all):
         self.client.get("/api/deals")
-        scan_all.assert_called_once_with()
+        scan_all.assert_called_once_with(reports=[])
 
         response = self.client.get("/api/deals?refresh=1")
 
@@ -44,6 +44,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(first.get_json()["errors"], ["CPU search failed: x"])
         self.assertEqual(second.status_code, 200)
         self.assertEqual(scan_all.call_count, 2)
+
+    def test_partial_scan_keeps_coverage_and_retries_on_reload(self):
+        def partial_scan(reports):
+            reports.append({"name": "Combo", "complete": False, "analyzed": 1})
+            return [{"title": "Example combo"}], ["Combo: second page failed"]
+        with mock.patch("app.scan_all", side_effect=partial_scan) as scan:
+            first = self.client.get("/api/deals").get_json()
+            self.client.get("/api/deals")
+        self.assertEqual(first["coverage"][0]["analyzed"], 1)
+        self.assertFalse(first["coverage"][0]["complete"])
+        self.assertEqual(first["listings"][0]["title"], "Example combo")
+        self.assertEqual(scan.call_count, 2)
 
     def test_price_cpu(self):
         response = self.client.post("/api/price", json={"part": "cpu", "text": "i7-8700"})

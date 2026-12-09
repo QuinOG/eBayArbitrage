@@ -1,5 +1,7 @@
 # Plan 002: Add an automated test suite for scoring, pricing and the API
 
+Historical implementation record. The current testing policy and execution evidence are in [plan 013](013-test-plan.md). Do not follow this old plan's instruction to assert known faulty behavior.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before moving to the
 > next step. If anything in the "STOP conditions" section occurs, stop and
