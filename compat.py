@@ -265,7 +265,11 @@ def parse_ram_specs(text, category=""):
 
     m_kit = _KIT_RAM_RE.search(cleaned)
     if m_kit:
-        out["ram_gb"] = int(m_kit.group(1)) * int(m_kit.group(2))
+        sticks = int(m_kit.group(1))
+        stick_gb = int(m_kit.group(2))
+        out["sticks"] = sticks
+        out["stick_gb"] = stick_gb
+        out["ram_gb"] = sticks * stick_gb
     else:
         # Prefer GB right next to DDR4/DDR5 or RAM, else any standard RAM size when category == "ram".
         m_near = re.search(r"\b(8|16|24|32|48|64|96|128)\s*GB\s*(?:DDR[345]|RAM|MEMORY)\b|\bDDR[345]\s*(?:\d{4}\s*)?(8|16|24|32|48|64|96|128)\s*GB\b", cleaned, re.I)
@@ -278,11 +282,21 @@ def parse_ram_specs(text, category=""):
     return out
 
 
+def parse_psu_wattage(text):
+    """Extract PSU wattage (e.g., 650 from 'EVGA 650W Gold') or None."""
+    if not text:
+        return None
+    m = re.search(r"\b([3-9]\d{2}|1[0-6]\d{2})\s*W\b", str(text), re.I)
+    return int(m.group(1)) if m else None
+
+
 def detect_specs(text, category=""):
     """Unified hardware spec detection across CPU, motherboard, RAM, and GPU."""
     specs = {
         "ddr": "",
         "ram_gb": 0,
+        "sticks": 0,
+        "stick_gb": 0,
         "platform": "",
         "cpu_tier": "",
         "is_x3d": False,
@@ -309,20 +323,32 @@ def detect_specs(text, category=""):
     # Platform precedence: explicit mobo chipset or CPU socket.
     specs["platform"] = mobo.get("platform") or cpu.get("platform") or ""
 
-    # DDR precedence: explicit RAM/board DDR > CPU DDR > mobo DDR.
-    explicit_ddr = ram.get("ddr") or (mobo.get("ddr") if mobo.get("ddr") in ("DDR4", "DDR5", "DDR3") else "")
-    specs["ddr"] = explicit_ddr or cpu.get("ddr") or mobo.get("ddr") or ""
+    # DDR precedence: explicit board DDR > explicit RAM DDR > CPU DDR > mobo DDR.
+    # Keep board DDR authoritative when the board states a concrete generation so
+    # an incompatible RAM stick doesn't hide a board/RAM conflict.
+    board_ddr = mobo.get("ddr") if mobo.get("ddr") in ("DDR4", "DDR5", "DDR3") else ""
+    specs["ddr"] = board_ddr or ram.get("ddr") or cpu.get("ddr") or mobo.get("ddr") or ""
     specs["ram_gb"] = ram.get("ram_gb") or 0
+    specs["sticks"] = ram.get("sticks") or 0
+    specs["stick_gb"] = ram.get("stick_gb") or 0
     return specs
 
 
 def ddr_compatible(ddr_a, ddr_b):
-    """True/False/None (None = unknown) for whether two DDR specs can work together."""
+    """True/False/None (None = unknown / needs D4 vs D5 verification) for two DDR specs."""
     if not ddr_a or not ddr_b:
         return None
-    set_a = set(ddr_a.split("/"))
-    set_b = set(ddr_b.split("/"))
-    return bool(set_a & set_b)
+    set_a = {x.strip().upper() for x in str(ddr_a).split("/") if x.strip()}
+    set_b = {x.strip().upper() for x in str(ddr_b).split("/") if x.strip()}
+    if not set_a or not set_b:
+        return None
+    if not (set_a & set_b):
+        return False
+    # Concrete single-gen RAM vs unspecified dual-gen board/CPU (e.g. DDR4 vs DDR4/DDR5)
+    # cannot be assumed compatible without verifying the board's exact DDR variant.
+    if (len(set_a) == 1) != (len(set_b) == 1):
+        return None
+    return True
 
 
 def check_compatibility(specs_a, specs_b):

@@ -42,7 +42,7 @@ def _cache_signature():
     except OSError:
         prices_mtime = 0.0
     return {
-        "schema": 2,
+        "schema": 4,
         "mobo_cap": config.MOBO_BUILD_CAP_ENABLED,
         "mobo_max": config.MOBO_MAX_BUILD_VALUE,
         "mobo_ratio": config.MOBO_CPU_RATIO_CAP,
@@ -83,6 +83,44 @@ def _save_disk_scan_cache(result, scanned_at):
         os.replace(tmp, SCAN_CACHE_FILE)
     except OSError:
         pass
+
+
+def merge_into_scan_cache(new_listings, source="fast_lane"):
+    """Merge freshly sniped fast-lane or auction listings into SCAN_CACHE so
+    /scanner and /inventory immediately reflect background poller discoveries."""
+    if not new_listings:
+        return 0
+    now = time.time()
+    with SCAN_LOCK:
+        if SCAN_CACHE["result"] is None:
+            loaded = _load_disk_scan_cache()
+            if loaded is not None:
+                SCAN_CACHE["result"], SCAN_CACHE["at"] = loaded
+        existing_listings, errors, reports = SCAN_CACHE["result"] if SCAN_CACHE["result"] else ([], [], [])
+        by_key = {}
+        order = []
+        for d in new_listings:
+            key = d.get("item_id") or d.get("listing_url") or d.get("title")
+            if not key:
+                continue
+            item = {**d, "lane": source, "seen_at": now}
+            if key not in by_key:
+                order.append(key)
+            by_key[key] = item
+        for d in existing_listings:
+            key = d.get("item_id") or d.get("listing_url") or d.get("title")
+            if not key or key in by_key:
+                continue
+            order.append(key)
+            by_key[key] = d
+        merged = [by_key[k] for k in order]
+        merged.sort(key=lambda d: d.get("profit", 0), reverse=True)
+        SCAN_CACHE["result"] = (merged, errors, reports)
+        if SCAN_CACHE["at"] == 0.0:
+            SCAN_CACHE["at"] = now
+        if not errors:
+            _save_disk_scan_cache(SCAN_CACHE["result"], SCAN_CACHE["at"])
+        return len(new_listings)
 
 
 def get_cached_only():
@@ -174,6 +212,8 @@ def _annotate_inventory_matches(listings):
                 **d,
                 "inventory_reasons": match["reasons"],
                 "completes_build": match.get("completes_build", False),
+                "shelf_local_profit": match.get("shelf_local_profit"),
+                "cash_to_finish": match.get("cash_to_finish"),
             })
         else:
             out.append(d)
@@ -182,6 +222,7 @@ def _annotate_inventory_matches(listings):
 
 @app.route("/api/deals")
 def api_deals():
+    import ebay_api
     refresh = request.args.get("refresh") == "1"
     cached_only = request.args.get("cached") == "1"
     if cached_only and not refresh:
@@ -195,8 +236,10 @@ def api_deals():
                 "scanned_at": at,
                 "min_profit": config.MIN_PROFIT,
                 "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
-                "searches": [s["name"] for s in config.SEARCHES],
+                "max_high_conf_loss": config.MAX_HIGH_CONF_LOSS,
+                "searches": list(dict.fromkeys([s["name"] for s in config.SEARCHES] + [d.get("search") for d in listings if d.get("search")])),
                 "coverage": reports,
+                "api_usage": ebay_api.get_api_usage(),
                 "cached": True,
                 "stale": stale,
             })
@@ -207,8 +250,10 @@ def api_deals():
         "scanned_at": at,
         "min_profit": config.MIN_PROFIT,
         "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
-        "searches": [s["name"] for s in config.SEARCHES],
+        "max_high_conf_loss": config.MAX_HIGH_CONF_LOSS,
+        "searches": list(dict.fromkeys([s["name"] for s in config.SEARCHES] + [d.get("search") for d in listings if d.get("search")])),
         "coverage": reports,
+        "api_usage": ebay_api.get_api_usage(),
         "cached": False,
         "stale": False,
     })
@@ -216,10 +261,14 @@ def api_deals():
 
 @app.route("/api/fast-scan")
 def api_fast_scan():
-    """Run a quick targeted snipe scan (high-velocity GPUs, modern combos, mobos, RAM)."""
+    """Run a quick targeted snipe scan (high-velocity GPUs, modern combos, mobos, RAM)
+    and publish results into the shared scan cache."""
+    import ebay_api
     from scanner import scan_fast_lane
     reports = []
     listings, errors = scan_fast_lane(reports=reports)
+    if listings:
+        merge_into_scan_cache(listings, source="fast_lane")
     return jsonify({
         "listings": _annotate_inventory_matches(listings),
         "errors": errors,
@@ -227,6 +276,7 @@ def api_fast_scan():
         "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
         "searches": [s["name"] for s in config.FAST_LANE_SEARCHES],
         "coverage": reports,
+        "api_usage": ebay_api.get_api_usage(),
     })
 
 
@@ -472,23 +522,14 @@ def api_triage():
 
 @app.route("/api/triage/bought", methods=["POST"])
 def api_triage_bought():
-    """Mark a scanner listing as bought and move its identified parts into /inventory (idempotent)."""
+    """Mark a scanner/desk listing as bought and atomically move its identified parts
+    and detected extras (storage, PSU, case, cooler) into /inventory."""
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"error": "Send a JSON object."}), 400
     item_id = str(body.get("item_id") or "").strip()
     if not item_id:
         return jsonify({"error": "Missing item_id."}), 400
-
-    # Idempotency guard: if this item_id was already bought, do not duplicate inventory rows.
-    existing_state = triage.load_triage()
-    already = existing_state.get("bought", {}).get(item_id)
-    if already:
-        return jsonify({
-            "triage": existing_state,
-            "added_inventory_ids": list(already.get("inventory_ids") or []),
-            "already_bought": True,
-        })
 
     title = str(body.get("title") or "").strip()
     try:
@@ -506,6 +547,17 @@ def api_triage_bought():
         return jsonify({"error": "parts must be a list."}), 400
     parts = [p for p in raw_parts if isinstance(p, dict)]
 
+    raw_extras = body.get("extras") or []
+    extras = [e for e in raw_extras if isinstance(e, dict)] if isinstance(raw_extras, list) else []
+
+    extra_cat_map = {
+        "storage": "storage",
+        "power supply": "psu",
+        "psu": "psu",
+        "case": "case",
+        "cooler": "cooler",
+    }
+
     total_val = 0.0
     for p in parts:
         try:
@@ -515,49 +567,72 @@ def api_triage_bought():
         except (TypeError, ValueError):
             pass
 
-    added_ids = []
-    try:
-        if parts:
-            for p in parts:
-                cat = p.get("part") if p.get("part") in inventory.CATEGORIES else "other"
-                try:
-                    pval = float(p.get("value") or 0.0)
-                    pval = pval if math.isfinite(pval) and pval > 0 else 0.0
-                except (TypeError, ValueError):
-                    pval = 0.0
-                share = (pval / total_val) if total_val > 0 else (1.0 / len(parts))
-                try:
-                    qty = max(1, int(p.get("quantity") or 1))
-                except (TypeError, ValueError):
-                    qty = 1
-                unit_cost = round((total_paid * share) / qty, 2)
+    # Hold triage._LOCK across the entire check -> inventory insert -> mark_bought transaction
+    # so concurrent double-clicks can never duplicate inventory rows.
+    with triage._LOCK:
+        existing_state = triage.load_triage()
+        already = existing_state.get("bought", {}).get(item_id)
+        if already:
+            return jsonify({
+                "triage": existing_state,
+                "added_inventory_ids": list(already.get("inventory_ids") or []),
+                "already_bought": True,
+            })
+
+        added_ids = []
+        try:
+            if parts:
+                for p in parts:
+                    cat = p.get("part") if p.get("part") in inventory.CATEGORIES else "other"
+                    try:
+                        pval = float(p.get("value") or 0.0)
+                        pval = pval if math.isfinite(pval) and pval > 0 else 0.0
+                    except (TypeError, ValueError):
+                        pval = 0.0
+                    share = (pval / total_val) if total_val > 0 else (1.0 / len(parts))
+                    try:
+                        qty = max(1, int(p.get("quantity") or 1))
+                    except (TypeError, ValueError):
+                        qty = 1
+                    unit_cost = round((total_paid * share) / qty, 2)
+                    created = inventory.add_item({
+                        "category": cat,
+                        "name": str(p.get("model") or title or "Purchased Part")[:180],
+                        "quantity": qty,
+                        "unit_cost": unit_cost,
+                        "notes": f"Bought from listing {item_id}",
+                    })
+                    added_ids.append(created["id"])
+                for ex in extras:
+                    ex_cat = extra_cat_map.get(str(ex.get("name") or "").strip().lower())
+                    ex_model = str(ex.get("model") or ex.get("name") or "").strip()
+                    if ex_cat and ex_model:
+                        created = inventory.add_item({
+                            "category": ex_cat,
+                            "name": ex_model[:180],
+                            "quantity": 1,
+                            "unit_cost": 0.0,
+                            "notes": f"Included extra from listing {item_id}",
+                        })
+                        added_ids.append(created["id"])
+            elif title:
                 created = inventory.add_item({
-                    "category": cat,
-                    "name": str(p.get("model") or title or "Purchased Part")[:180],
-                    "quantity": qty,
-                    "unit_cost": unit_cost,
-                    "notes": f"Bought from eBay item {item_id}",
+                    "category": "other",
+                    "name": title[:180],
+                    "quantity": 1,
+                    "unit_cost": round(total_paid, 2),
+                    "notes": f"Bought from listing {item_id}",
                 })
                 added_ids.append(created["id"])
-        elif title:
-            created = inventory.add_item({
-                "category": "other",
-                "name": title[:180],
-                "quantity": 1,
-                "unit_cost": round(total_paid, 2),
-                "notes": f"Bought from eBay item {item_id}",
-            })
-            added_ids.append(created["id"])
-        state = triage.mark_bought(item_id, price=total_paid, title=title, inventory_ids=added_ids)
-        return jsonify({"triage": state, "added_inventory_ids": added_ids})
-    except ValueError as e:
-        # Roll back any partially created inventory items on failure.
-        for inv_id in added_ids:
-            try:
-                inventory.delete_item(inv_id)
-            except Exception:
-                pass
-        return jsonify({"error": str(e)}), 400
+            state = triage.mark_bought(item_id, price=total_paid, title=title, inventory_ids=added_ids)
+            return jsonify({"triage": state, "added_inventory_ids": added_ids})
+        except ValueError as e:
+            for inv_id in added_ids:
+                try:
+                    inventory.delete_item(inv_id)
+                except Exception:
+                    pass
+            return jsonify({"error": str(e)}), 400
 
 
 @app.route("/api/auctions")
@@ -591,7 +666,17 @@ def api_builds():
     try:
         created = inventory.add_build(body)
         builds = inventory.load_builds()
-        return jsonify({"build": created, "builds": builds, "summary": inventory.summarize_builds(builds)}), 201
+        items = inventory.load_inventory()
+        return jsonify({
+            "build": created,
+            "builds": builds,
+            "summary": inventory.summarize_builds(builds),
+            "inventory": {
+                "items": items,
+                "summary": inventory.summarize_inventory(items),
+                "builds": inventory.suggest_builds(items),
+            },
+        }), 201
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -602,7 +687,16 @@ def api_build_item(build_id):
         if not inventory.delete_build(build_id):
             return jsonify({"error": "Build not found."}), 404
         builds = inventory.load_builds()
-        return jsonify({"builds": builds, "summary": inventory.summarize_builds(builds)})
+        items = inventory.load_inventory()
+        return jsonify({
+            "builds": builds,
+            "summary": inventory.summarize_builds(builds),
+            "inventory": {
+                "items": items,
+                "summary": inventory.summarize_inventory(items),
+                "builds": inventory.suggest_builds(items),
+            },
+        })
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"error": "Send a JSON object."}), 400
@@ -611,7 +705,17 @@ def api_build_item(build_id):
         if not updated:
             return jsonify({"error": "Build not found."}), 404
         builds = inventory.load_builds()
-        return jsonify({"build": updated, "builds": builds, "summary": inventory.summarize_builds(builds)})
+        items = inventory.load_inventory()
+        return jsonify({
+            "build": updated,
+            "builds": builds,
+            "summary": inventory.summarize_builds(builds),
+            "inventory": {
+                "items": items,
+                "summary": inventory.summarize_inventory(items),
+                "builds": inventory.suggest_builds(items),
+            },
+        })
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -622,6 +726,6 @@ if __name__ == "__main__":
     poller_disabled = os.getenv("DISABLE_BACKGROUND_POLLER") == "1"
     should_poll = not poller_disabled and (os.getenv("ENABLE_BACKGROUND_POLLER") == "1" or alerts.alerts_configured())
     if should_poll and (not debug_mode or is_reloader_child):
-        alerts.start_background_poller(cached_scan)
+        alerts.start_background_poller(cached_scan, on_listings=merge_into_scan_cache)
     # FLASK_DEBUG=1 turns on auto-reload and the in-browser debugger. Keep it off on shared networks.
     app.run(debug=debug_mode)

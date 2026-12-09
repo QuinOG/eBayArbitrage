@@ -3,7 +3,50 @@
 // recalculated in the browser as you edit values, add parts, or change the price.
 
 document.addEventListener("DOMContentLoaded", function () {
-  const { esc, safeUrl, money, spread, stamp } = window.Parts;
+  const { esc, safeUrl, money, spread, stamp, icon, empty, imageUrl } = window.Parts;
+  const evalEmpty = document.getElementById("eval-empty");
+  const EMPTY_HTML = empty("pc", "Nothing evaluated yet",
+    "Paste an eBay link above, or enter a listing by hand. The verdict, the most you should pay and the cost breakdown appear here.");
+  evalEmpty.innerHTML = EMPTY_HTML;
+  let current = null;
+
+  // While the server prices a listing: the two-column layout drawn as placeholders.
+  function showLoading() {
+    result.style.display = "none";
+    bench.hidden = true;
+    evalEmpty.hidden = false;
+    evalEmpty.innerHTML = `<div class="eval-skeleton" aria-busy="true" aria-label="Pricing parts">
+      <div class="sk-col">
+        <span class="skeleton sk-line" style="width:30%"></span>
+        <span class="skeleton" style="height:22px;width:80%"></span>
+        ${Array.from({ length: 4 }, () => '<span class="skeleton" style="height:40px;width:100%;margin-top:8px"></span>').join("")}
+      </div>
+      <div class="sk-col">
+        <span class="skeleton" style="height:28px;width:40%"></span>
+        <span class="skeleton" style="height:40px;width:60%;margin-top:12px"></span>
+        <span class="skeleton" style="height:120px;width:100%;margin-top:16px"></span>
+      </div>
+    </div>`;
+  }
+
+  // Hand the evaluated listing to the deal desk, the same way the scanner does.
+  function sendToDesk() {
+    if (!current) return;
+    const gpuOnly = current.parts.length === 1 && current.parts[0].name === "GPU";
+    const listing = {
+      ...current,
+      search: gpuOnly ? "GPU" : "Combo",
+      title: titleBox.value.trim() || current.title,
+      price: num(result.querySelector("#r_price")),
+      shipping: num(result.querySelector("#r_shipping")),
+    };
+    try {
+      sessionStorage.setItem("pc-deal-desk-import", JSON.stringify(listing));
+      location.href = "/";
+    } catch {
+      errorBox.textContent = "Browser storage is blocked. Open the deal desk and paste the listing there.";
+    }
+  }
   const linkForm = document.getElementById("link_form");
   const manualForm = document.getElementById("manual_form");
   const titleBox = document.getElementById("title");
@@ -42,6 +85,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const label = button.textContent;
     button.disabled = true;
     button.textContent = body.link ? "Loading" : "Evaluating";
+    showLoading();
     try {
       const response = await fetch("/api/evaluate", {
         method: "POST",
@@ -53,6 +97,7 @@ document.addEventListener("DOMContentLoaded", function () {
         errorBox.textContent = data.error;
         result.style.display = "none";
         bench.hidden = true;
+        evalEmpty.innerHTML = EMPTY_HTML;
         return;
       }
       taxRate = data.sales_tax_rate;
@@ -68,6 +113,7 @@ document.addEventListener("DOMContentLoaded", function () {
     } catch (err) {
       console.error(err);
       errorBox.textContent = "Something went wrong. Check the terminal running app.py.";
+      evalEmpty.innerHTML = EMPTY_HTML;
     } finally {
       button.disabled = false;
       button.textContent = label;
@@ -170,34 +216,69 @@ document.addEventListener("DOMContentLoaded", function () {
       ? `<a href="${safeUrl(d.listing_url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`
       : esc(d.title);
     const flags = d.flags.length
-      ? `<ul class="flags">${d.flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul>`
+      ? `<section class="eval-section"><h3>Missing or risky details</h3><ul class="flags">${d.flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul></section>`
       : "";
-
-    result.innerHTML = `
-      <div class="r-head">
-        <div id="stamp"></div>
-        <p class="r-meta">${esc(d.condition || "Entered by hand")}</p>
-        <h2>${link}</h2>
-      </div>
-      <div class="spread" id="spread" aria-hidden="true"></div>
-      <table class="parts">
-        <tbody id="part_rows">${rows.join("")}</tbody>
-        <tr><td colspan="4"><button type="button" id="add_part">Add part</button></td></tr>
-        <tr class="total"><td colspan="2">Parts value</td><td class="num" id="parts_value"></td><td></td></tr>
-        <tr><td colspan="2"><i class="sw seg-price"></i>Price</td>
-            <td class="num"><input id="r_price" type="number" step="0.01" value="${d.price.toFixed(2)}"></td><td></td></tr>
-        <tr><td colspan="2"><i class="sw seg-shipping"></i>Shipping</td>
-            <td class="num"><input id="r_shipping" type="number" step="0.01" value="${d.shipping.toFixed(2)}"></td><td></td></tr>
-        <tr><td colspan="2"><i class="sw seg-tax"></i>Sales tax (${(taxRate * 100).toFixed(2)}%)</td><td class="num" id="tax"></td><td></td></tr>
-        <tr class="total profit-row"><td colspan="2"><i class="sw seg-profit"></i>Profit</td><td class="num" id="profit"></td><td></td></tr>
-      </table>
-      <p class="max-price">
-        For <input id="target" type="number" step="1" value="${minProfit}"> profit, pay at most
-        <strong id="max_price"></strong>
-      </p>
-      ${flags}`;
-    result.style.display = "block";
+    const photo = imageUrl(d.image_url, 300);
     lowConfidence = d.confidence === "low";
+    current = d;
+
+    // Park the bench outside the result before it is redrawn, then move it into the left column.
+    result.parentNode.appendChild(bench);
+    result.innerHTML = `
+      <div class="eval-main">
+        <div class="r-head">
+          <span class="r-photo">${photo ? `<img src="${photo}" alt="" referrerpolicy="no-referrer">` : icon("pc")}</span>
+          <div>
+            <p class="r-meta">${esc(d.condition || "Entered by hand")}${d.listing_url ? " · eBay listing" : ""}</p>
+            <h2>${link}</h2>
+          </div>
+        </div>
+        <section class="eval-section">
+          <div class="eval-section-head"><h3>Identified components</h3><span class="hint">Edit any value. Totals update as you type.</span></div>
+          <table class="parts">
+            <tbody id="part_rows">${rows.join("")}</tbody>
+            <tr><td colspan="4"><button type="button" id="add_part">Add part</button></td></tr>
+          </table>
+        </section>
+        ${flags}
+      </div>
+      <aside class="eval-side" aria-label="Verdict">
+        <div class="verdict-card">
+          <div id="stamp"></div>
+          <dl class="verdict-figures">
+            <div class="vf-profit"><dt>Estimated net profit</dt><dd id="profit" class="num"></dd></div>
+            <div class="vf-max">
+              <dt>Pay at most <span class="vf-target">for <input id="target" type="number" step="1" value="${minProfit}" aria-label="Target profit"> profit</span></dt>
+              <dd><strong id="max_price"></strong></dd>
+            </div>
+            <div><dt>ROI</dt><dd id="roi" class="num">—</dd></div>
+            <div><dt>Confidence</dt><dd>${lowConfidence
+              ? '<span class="confidence low" title="Thin comparable sales or a part that could not be identified">Low</span>'
+              : '<span class="confidence" title="Every part priced from solid comparable data">High</span>'}</dd></div>
+          </dl>
+        </div>
+        <div class="verdict-card">
+          <h3>Costs and fees</h3>
+          <table class="cost-table">
+            <tr class="total"><td>Parts value</td><td class="num" id="parts_value"></td></tr>
+            <tr><td><i class="sw seg-price"></i>Price</td>
+                <td class="num"><input id="r_price" type="number" step="0.01" value="${d.price.toFixed(2)}" aria-label="Price"></td></tr>
+            <tr><td><i class="sw seg-shipping"></i>Shipping</td>
+                <td class="num"><input id="r_shipping" type="number" step="0.01" value="${d.shipping.toFixed(2)}" aria-label="Shipping"></td></tr>
+            <tr><td><i class="sw seg-tax"></i>Sales tax (${(taxRate * 100).toFixed(2)}%)</td><td class="num" id="tax"></td></tr>
+            <tr class="total"><td>All-in cost</td><td class="num" id="all_in"></td></tr>
+          </table>
+          <div class="spread-block">
+            <div class="spread" id="spread" aria-hidden="true"></div>
+            <p class="spread-legend">How the parts value splits:
+              <span><i class="sw seg-price"></i>price</span><span><i class="sw seg-shipping"></i>shipping</span><span><i class="sw seg-tax"></i>tax</span><span><i class="sw seg-profit"></i>profit</span></p>
+          </div>
+        </div>
+        <button type="button" id="to_desk" class="btn btn-primary eval-desk">Review in deal desk</button>
+        <p class="hint eval-desk-note">Opens the listing on the deal desk to check seller claims and plan an offer.</p>
+      </aside>`;
+    result.style.display = "grid";
+    evalEmpty.hidden = true;
 
     // The identified parts, drawn on the bench with their sold prices.
     const drawn = d.parts.filter(p => p.model);
@@ -206,6 +287,8 @@ document.addEventListener("DOMContentLoaded", function () {
       ? `<figcaption class="bench-caption"><span>Parts found</span></figcaption>
          <div class="bench-items">${window.Parts.items(drawn)}</div>`
       : "";
+    result.querySelector(".eval-main").appendChild(bench);
+    result.querySelector("#to_desk").addEventListener("click", sendToDesk);
 
     // Buttons add and remove part rows.
     result.querySelector("#add_part").addEventListener("click", () => {
@@ -238,9 +321,12 @@ document.addEventListener("DOMContentLoaded", function () {
       result.querySelector("#profit").textContent = "—";
       result.querySelector("#profit").className = "num bad";
       result.querySelector("#tax").textContent = "—";
+      result.querySelector("#all_in").textContent = "—";
+      result.querySelector("#roi").textContent = "—";
       result.querySelector("#stamp").outerHTML = '<div id="stamp"></div>';
       result.querySelector("#spread").innerHTML = "";
       result.querySelector("#max_price").textContent = "enter a price, shipping and part values of 0 or more";
+      result.querySelector("#max_price").classList.add("is-note");
       return;
     }
     const value = [...result.querySelectorAll("#part_rows .value")].reduce((sum, input) => sum + num(input), 0);
@@ -256,13 +342,17 @@ document.addEventListener("DOMContentLoaded", function () {
       : (value - target - shipping) / (1 + taxRate);
 
     result.querySelector("#parts_value").textContent = money(value);
-    result.querySelector("#tax").textContent = tax ? money(-tax) : money(0);
+    result.querySelector("#tax").textContent = money(tax);
+    const allIn = price + shipping + tax;
+    result.querySelector("#all_in").textContent = money(allIn);
+    result.querySelector("#roi").textContent = allIn > 0 ? `${Math.round((profit / allIn) * 100)}%` : "—";
     const profitCell = result.querySelector("#profit");
     profitCell.textContent = money(profit);
     profitCell.className = "num " + (profit >= target ? "good" : "bad");
     result.classList.toggle("no-deal-card", profit < target);
     result.querySelector("#stamp").outerHTML = stamp(profit, target, lowConfidence).replace("<div ", '<div id="stamp" ');
     result.querySelector("#spread").innerHTML = spread(value, price, shipping, tax, profit);
+    result.querySelector("#max_price").classList.toggle("is-note", !(maxPrice > 0));
     result.querySelector("#max_price").textContent = maxPrice > 0
       ? money(Math.floor(maxPrice * 100) / 100)
       : "nothing works, parts are worth less than shipping plus target";

@@ -19,7 +19,7 @@
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           Match against eBay scan
         </button>
-        <button type="button" id="add-part" class="btn btn-primary">
+        <button type="button" id="add-part" class="btn btn-primary" data-hotkey="n" aria-keyshortcuts="n">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           Add part
         </button>
@@ -33,14 +33,19 @@
         <span class="metric-note" id="inv-ram">No RAM</span>
       </div>
       <div class="metric">
-        <span class="metric-label">Cost basis</span>
+        <span class="metric-label">Capital invested</span>
         <strong class="metric-value" id="inv-cost">$0.00</strong>
         <span class="metric-note" id="inv-shelf-meta">0 lines</span>
       </div>
       <div class="metric">
-        <span class="metric-label">Best build margin</span>
+        <span class="metric-label">Unrealized profit</span>
         <strong class="metric-value" id="inv-potential">—</strong>
         <span class="metric-note" id="inv-builds-count">No suggested builds</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Missing for top build</span>
+        <strong class="metric-value" id="inv-missing">—</strong>
+        <span class="metric-note" id="inv-missing-note">Add parts to plan a build</span>
       </div>
       <div class="metric">
         <span class="metric-label">Realized profit</span>
@@ -61,11 +66,12 @@
         <label class="search-field">
           <span class="visually-hidden">Search parts</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input type="search" id="inv-search" placeholder="Search parts">
+          <input type="search" id="inv-search" placeholder="Search parts" data-hotkey-search aria-keyshortcuts="/">
         </label>
         <div class="cat-filter" id="cat-filter" role="group" aria-label="Category"></div>
       </div>
       <div id="inv-list"></div>
+      <div id="top-build"></div>
     </section>
 
     <section id="panel-builds" class="tab-panel" role="tabpanel" aria-labelledby="tab-builds" hidden>
@@ -113,6 +119,7 @@
               <option value="psu">PSU</option>
               <option value="case">Case</option>
               <option value="cooler">Cooler</option>
+              <option value="other">Other</option>
             </select>
           </label>
           <label>Quantity
@@ -121,12 +128,13 @@
         </div>
         <div class="inv-row two">
           <label>Unit cost paid, USD
-            <input id="inv-unit-cost" type="number" min="0" step="0.01" value="0">
+            <input id="inv-unit-cost" type="number" min="0" step="0.01" placeholder="Not entered">
           </label>
           <label>Capacity per stick, GB
             <input id="inv-cap" type="number" min="1" placeholder="Optional">
           </label>
         </div>
+        <label class="check-row"><input type="checkbox" id="inv-free"> I got this part for free <span class="hint">Leave unchecked if you just don't know the cost yet</span></label>
         <label>Platform or RAM type <span class="hint">Detected from the name when blank</span>
           <input id="inv-platform" type="text" placeholder="AM4, LGA1700, DDR4">
         </label>
@@ -184,7 +192,7 @@
     </form>
   </dialog>
 
-  <footer>Inventory is stored in data/inventory.json. Build budgets use active Buy-It-Now floors with a 15% discount.</footer>
+  <footer>Build budgets use active Buy-It-Now floors with a 15% discount. Local sale prices are estimates until you log real sales.</footer>
   <script src="/static/parts.js"></script>
   <script src="/static/inventory.js"></script>
 </body>

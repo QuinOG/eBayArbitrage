@@ -8,7 +8,15 @@ const combo = require("../fixtures/history_combo.json");
 
 test("scanner prices the screenshot combo without the history GPU and hands it to the desk", async ({ page, request }) => {
   await page.goto("/scanner");
+  // Default filters are on: high-confidence losses of -$10 or worse are hidden until toggled off.
+  await expect(page.locator("#min_spec_only")).toBeChecked();
+  await expect(page.locator("#hide_hc_loss")).toBeChecked();
   const card = page.locator("article.receipt").filter({ hasText: "5800X3D" });
+  await expect(card).toHaveCount(0);
+  // The loss filters live in the Filters menu.
+  await page.locator("#filters-toggle").click();
+  await page.locator("#hide_hc_loss").uncheck();
+  await page.keyboard.press("Escape");
   await expect(card).toHaveCount(1);
 
   const partNames = await card.locator(".lines .l-name").allInnerTexts();
@@ -18,7 +26,7 @@ test("scanner prices the screenshot combo without the history GPU and hands it t
   // "No bent pins on the CPU, no broken or damaged ports" and "no physical damage" deny damage.
   await expect(card.locator(".flags li").filter({ hasText: /bent pin|damage|broken/i })).toHaveCount(0);
 
-  await card.getByRole("button", { name: "Review in deal desk" }).click();
+  await card.getByRole("button", { name: "Review deal" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator("#workspace")).toBeVisible();
   await expect(page.locator("#deal-title")).toHaveText(combo.title);
@@ -48,7 +56,7 @@ test("evaluator scores the pasted screenshot combo as a loss without the history
   await expect(page.locator("#parts_value")).toBeVisible();
   expect((await rows.allInnerTexts()).join("\n")).not.toMatch(/3090/);
   await expect(page.locator("#parts_value")).toHaveText("$600.00");
-  await expect(page.locator("#tax")).toHaveText("-$75.53");
+  await expect(page.locator("#tax")).toHaveText("$75.53");
   await expect(page.locator("#profit")).toHaveText("-$482.57");
   await expect(page.locator("#result .flags li").filter({ hasText: /bent pin|damage|broken/i })).toHaveCount(0);
 });

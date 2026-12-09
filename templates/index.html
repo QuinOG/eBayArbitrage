@@ -10,39 +10,95 @@
 
   <div class="toolbar-bar">
     <div class="toolbar">
-      <div class="filter-checkboxes">
-        <fieldset id="search-filters" aria-label="Searches">
-          <!-- one checkbox per search type, added by main.js -->
-        </fieldset>
-        <fieldset class="toggles" aria-label="Filters">
-          <label><input type="checkbox" id="hide_low">Hide low confidence</label>
-          <label><input type="checkbox" id="flip_only">Flip-ready only</label>
-          <label><input type="checkbox" id="show_dismissed">Show dismissed</label>
-        </fieldset>
-      </div>
-      <div class="sort-container">
-        <label for="min_profit">Min profit</label>
-        <select id="min_profit">
-          <option value="20">$20</option>
-          <option value="15">$15</option>
-          <option value="10">$10</option>
-          <option value="5">$5</option>
-          <option value="0">$0</option>
-          <option value="all">Any, show losses</option>
-        </select>
-        <label for="sort_by">Sort</label>
-        <select id="sort_by">
-          <option value="profit" selected>Profit</option>
-          <option value="local_profit">Local PC flip profit</option>
-          <option value="inventory_match">Inventory match first</option>
-          <option value="newest">Newest</option>
-          <option value="price_asc">Price, low to high</option>
-        </select>
+      <label class="search-field toolbar-search">
+        <span class="visually-hidden">Search listings</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="deal-search" placeholder="Search titles and parts" autocomplete="off" data-hotkey-search aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+
+      <fieldset id="search-filters" class="chip-group" aria-label="Searches">
+        <!-- "All" plus one chip per search type, added by main.js -->
+      </fieldset>
+
+      <div class="toolbar-end">
+        <button type="button" id="clear-filters" class="link-button" hidden>Clear filters</button>
+
+        <label class="select-field">
+          <span class="visually-hidden">Sort</span>
+          <select id="sort_by" aria-label="Sort">
+            <option value="profit" selected>Highest profit</option>
+            <option value="inventory_match">Inventory match first</option>
+            <option value="newest">Newest first</option>
+            <option value="price_asc">Lowest price</option>
+          </select>
+        </label>
+
+        <div class="menu">
+          <button type="button" id="filters-toggle" class="btn btn-ghost" aria-expanded="false" aria-controls="filters-panel" data-hotkey="f" aria-keyshortcuts="f">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            Filters <span class="badge" id="filters-count"></span>
+          </button>
+          <div id="filters-panel" class="popover filters-panel" role="region" aria-label="Filters" hidden>
+            <div class="popover-section">
+              <div class="popover-row">
+                <label class="popover-label" for="min_profit">Profit target</label>
+                <select id="min_profit">
+                  <option value="20">$20</option>
+                  <option value="15">$15</option>
+                  <option value="10">$10</option>
+                  <option value="5">$5</option>
+                  <option value="0">$0</option>
+                </select>
+              </div>
+              <p class="popover-note" id="target-note">Listings at or above the target count as deals. The rest are near misses.</p>
+            </div>
+            <div class="popover-section switches">
+              <label class="switch-row" title="Intel: i7-8700 / i5-10400 / i3-12100 · AMD: Ryzen 5 2600 / 7 2700 · NVIDIA: GTX 1070 / 1660 · AMD: RX 5600 XT / Vega 56">
+                <span><strong>2026 minimum specs</strong><small>Skip CPUs and GPUs below i5-10400 or GTX 1070 class</small></span>
+                <input type="checkbox" class="switch" id="min_spec_only" checked>
+              </label>
+              <label class="switch-row">
+                <span><strong>Hide confident losses</strong><small>High-confidence listings that lose $10 or more</small></span>
+                <input type="checkbox" class="switch" id="hide_hc_loss" checked>
+              </label>
+              <label class="switch-row">
+                <span><strong>Hide low confidence</strong><small>Thin comparable sales or a part that could not be identified</small></span>
+                <input type="checkbox" class="switch" id="hide_low">
+              </label>
+              <label class="switch-row">
+                <span><strong>Flip-ready only</strong><small>Modern, complete and not flagged for damage</small></span>
+                <input type="checkbox" class="switch" id="flip_only">
+              </label>
+              <label class="switch-row">
+                <span><strong>Matches my shelf</strong><small>Fills a slot in a build from your inventory</small></span>
+                <input type="checkbox" class="switch" id="shelf_only">
+              </label>
+              <label class="switch-row">
+                <span><strong>Show near misses</strong><small>List listings under the target below the deals</small></span>
+                <input type="checkbox" class="switch" id="show_near" checked>
+              </label>
+              <label class="switch-row">
+                <span><strong>Show dismissed</strong><small>Include listings you dismissed or bought</small></span>
+                <input type="checkbox" class="switch" id="show_dismissed">
+              </label>
+            </div>
+            <div class="popover-section">
+              <p class="popover-label">Presets</p>
+              <div id="presets" class="preset-list"></div>
+              <div class="popover-foot">
+                <button type="button" id="save-preset" class="link-button">Save current filters</button>
+                <button type="button" id="reset-filters" class="link-button">Reset to defaults</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="view-toggle" role="group" aria-label="Layout">
-          <button type="button" data-view="grid" aria-pressed="true" aria-label="Grid view" title="Grid view">
+          <button type="button" data-view="grid" aria-pressed="true" aria-label="Grid view" title="Grid view (v)">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/></svg>
           </button>
-          <button type="button" data-view="table" aria-pressed="false" aria-label="Table view" title="Table view">
+          <button type="button" data-view="table" aria-pressed="false" aria-label="Table view" title="Table view (v)">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6h17M3.5 12h17M3.5 18h17"/></svg>
           </button>
         </div>
@@ -53,27 +109,34 @@
   <main class="page">
     <div id="errors"></div>
 
-    <div id="loading" class="loading-screen">
-      <div class="spinner"></div>
-      <p>Scanning eBay and pricing parts</p>
-      <p>The first scan reads listing details and can take several minutes.</p>
-    </div>
-
     <section id="hero" hidden>
       <div class="page-head">
         <div>
           <h1 class="page-title">Deal scanner</h1>
           <p class="page-meta">
             <span id="scan-meta"></span>
+            <span id="api-usage"></span>
             <span class="sep" aria-hidden="true">·</span>
             <button type="button" id="scan-details-toggle" class="link-button" aria-expanded="false" aria-controls="scan-details">View scan details</button>
             <span id="summary" class="status-line" role="status" aria-live="polite"></span>
           </p>
         </div>
         <div class="page-actions">
+          <div class="strategy-field">
+            <span class="strategy-label" id="strategy-label">Value listings by</span>
+            <div class="strategy-toggle" role="group" aria-labelledby="strategy-label">
+              <button type="button" data-strategy="parts" aria-pressed="true" title="Buy the listing and sell its parts separately">Resell parts</button>
+              <button type="button" data-strategy="flip" aria-pressed="false" title="Complete it into a gaming PC and sell it locally">Build &amp; flip PC</button>
+            </div>
+          </div>
+          <span class="action-divider" aria-hidden="true"></span>
           <button type="button" id="load-auctions" class="btn btn-ghost">Ending auctions</button>
           <button type="button" id="send-alerts" class="btn btn-ghost">Check alerts</button>
-          <button type="button" id="refresh" class="btn">
+          <button type="button" id="fast-scan" class="btn" title="Scan listings posted in the past 2 hours">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7z"/></svg>
+            Fast scan
+          </button>
+          <button type="button" id="refresh" class="btn btn-primary" data-hotkey="r" aria-keyshortcuts="r">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
             Refresh
           </button>
@@ -94,34 +157,59 @@
           <span class="metric-note" id="kpi-scanned-note"></span>
         </div>
         <div class="metric">
-          <span class="metric-label" id="kpi-clearing-label">Clear your minimum</span>
+          <span class="metric-label" id="kpi-clearing-label">Clear your target</span>
           <strong class="metric-value" id="kpi-clearing">—</strong>
           <span class="metric-note" id="kpi-clearing-note"></span>
         </div>
         <div class="metric">
-          <span class="metric-label">Best confident profit</span>
+          <span class="metric-label" id="kpi-top-label">Best confident profit</span>
           <strong class="metric-value" id="kpi-top">—</strong>
           <span class="metric-note" id="kpi-top-note"></span>
         </div>
         <div class="metric">
-          <span class="metric-label">Cost to buy all clearing</span>
+          <span class="metric-label">Cost to buy every deal</span>
           <strong class="metric-value" id="kpi-spend">—</strong>
           <span class="metric-note">Price, shipping and tax</span>
         </div>
       </div>
     </section>
 
+    <!-- Skeleton shown until the first scan answer arrives -->
+    <div id="loading" class="loading-skeleton" aria-busy="true" aria-live="polite">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Deal scanner</h1>
+          <p class="page-meta"><span class="spinner spinner-sm" aria-hidden="true"></span><span>Scanning eBay and pricing parts. The first scan can take several minutes.</span></p>
+        </div>
+      </div>
+      <div class="metrics" aria-hidden="true">
+        <div class="metric"><span class="skeleton sk-line" style="width:40%"></span><span class="skeleton" style="height:30px;width:55%;margin-top:8px"></span></div>
+        <div class="metric"><span class="skeleton sk-line" style="width:45%"></span><span class="skeleton" style="height:30px;width:40%;margin-top:8px"></span></div>
+        <div class="metric"><span class="skeleton sk-line" style="width:50%"></span><span class="skeleton" style="height:30px;width:50%;margin-top:8px"></span></div>
+        <div class="metric"><span class="skeleton sk-line" style="width:42%"></span><span class="skeleton" style="height:30px;width:60%;margin-top:8px"></span></div>
+      </div>
+      <div class="container skeleton-grid" aria-hidden="true"></div>
+    </div>
+
     <div class="results-head" id="results-head" hidden>
+      <h2 class="section-title" id="deals-title">Deals</h2>
       <p id="deals-count" class="deals-count"></p>
     </div>
     <div id="deals-container" class="container" hidden></div>
+
+    <div class="results-head near-head" id="near-head" hidden>
+      <h2 class="section-title">Near misses</h2>
+      <p id="near-count" class="deals-count"></p>
+    </div>
+    <div id="near-container" class="container" hidden></div>
+    <div class="more-row" id="near-more-row" hidden><button type="button" id="near-more" class="btn"></button></div>
 
     <section id="overview" class="panel chart-panel" hidden>
       <div class="panel-head">
         <h2>Price against parts value</h2>
         <ul class="legend">
-          <li><span class="key deal"></span>Clears <span id="legend-min">$20</span></li>
-          <li><span class="key"></span>Below minimum</li>
+          <li><span class="key deal"></span>Clears <span id="legend-min">$20</span> reselling parts</li>
+          <li><span class="key"></span>Below target</li>
           <li><span class="key ring"></span>Low confidence</li>
         </ul>
       </div>
@@ -129,7 +217,7 @@
         <div id="chart" class="chart" role="img" aria-label="Each listing plotted by what it costs against what its parts sell for"></div>
         <div id="chart-tip" class="chart-tip" hidden></div>
       </div>
-      <p class="chart-note">Dots above the dashed line make money. Click one to jump to its listing.</p>
+      <p class="chart-note">Dots above the dashed line make money reselling parts. Click one to jump to its listing.</p>
     </section>
   </main>
 

@@ -32,15 +32,10 @@
           <h1 class="page-title">Deal desk</h1>
           <p class="page-sub">Know what is included, what to ask, and what you can pay.</p>
         </div>
-        <div class="page-actions demo-actions">
-          <span class="eyebrow">Try an example</span>
-          <button type="button" class="btn btn-ghost" data-demo="pc">Load vague PC</button>
-          <button type="button" class="btn btn-ghost" data-demo="gpu">Load used GPU</button>
-        </div>
       </div>
       <p id="desk-status" role="status" aria-live="polite"></p>
       <section class="desk-panel intake" aria-labelledby="intake-title">
-        <div class="section-head"><h2 id="intake-title">Listing intake</h2><span id="capture-label">New deal</span><button type="button" id="toggle-intake" hidden aria-expanded="true">Edit listing details</button></div>
+        <div class="section-head"><h2 id="intake-title">Listing intake</h2><span>Load an eBay listing or paste any marketplace listing</span></div>
         <form id="ebay-form" class="ebay-intake">
           <label class="field">eBay link or item number<input id="ebay-link" type="text" placeholder="Load with the existing eBay integration"></label>
           <button type="submit">Load eBay listing</button>
@@ -59,10 +54,26 @@
           <label class="field">Pasted listing text<textarea id="listing-text" rows="3" maxlength="30000" placeholder="Include the description and any part models. i7 + RTX is incomplete."></textarea></label>
           <div class="intake-actions"><button type="submit" class="primary">Review listing evidence</button><p>Text is analyzed locally by this app. Nothing is sent to the seller.</p></div>
         </form>
+        <p class="intake-examples">No listing handy? Try an example:
+          <button type="button" class="link-button" data-demo="pc">Load vague PC</button>
+          <button type="button" class="link-button" data-demo="gpu">Load used GPU</button>
+        </p>
         <p id="intake-error" class="error" role="alert"></p>
       </section>
       <div id="workspace" hidden>
-        <div class="workspace-head"><div><p class="desk-kicker" id="deal-source"></p><h2 id="deal-title"></h2></div><button type="button" id="save-deal" class="primary">Save deal</button></div>
+        <div class="workspace-head">
+          <span class="deal-thumb" id="deal-thumb" aria-hidden="true"></span>
+          <div class="deal-heading">
+            <p class="desk-kicker"><span id="deal-source"></span> <span id="capture-label" class="capture-badge">New deal</span></p>
+            <h2 id="deal-title"></h2>
+          </div>
+          <div class="deal-ask"><span>Asking</span><strong id="deal-price">—</strong></div>
+          <div class="button-row">
+            <button type="button" id="toggle-intake" class="btn-quiet" hidden aria-expanded="true">Edit listing</button>
+            <button type="button" id="desk-bought" class="btn-quiet" title="Move this listing's parts into Inventory">Mark bought</button>
+            <button type="button" id="save-deal" class="primary">Save deal</button>
+          </div>
+        </div>
         <div id="stale-warning" class="desk-warning" hidden>Listing details changed. Review listing evidence again before using a draft or price limit.</div>
         <div class="desk-tabs" role="tablist" aria-label="Deal workflow">
           <button id="tab-evidence" type="button" role="tab" aria-selected="true" aria-controls="panel-evidence" data-tab="evidence">1. Evidence
@@ -84,6 +95,7 @@
                 </div>
                 <p class="section-note">A stated model still needs verification. Blank details never become assumed parts.</p>
                 <div id="part-evidence"></div>
+                <div id="desk-local-flip"></div>
                 <details class="desk-details"><summary>Legacy price references</summary><p id="reference-note"></p><div id="references"></div></details>
               </div>
               <div class="bento-grid">
@@ -180,7 +192,7 @@
           <aside class="decision-panel desk-panel" aria-label="Private buying decision">
             <p class="desk-kicker">Private, never copied</p>
             <h3 id="next-action">Set a price limit</h3><p id="decision-reason"></p>
-            <dl class="decision-totals"><div><dt>All-in at asking</dt><dd id="all-in">—</dd></div><div><dt>Max listing offer</dt><dd id="max-offer">—</dd></div><div id="profit-total"><dt>Projected flip profit</dt><dd id="projected-profit">—</dd></div></dl>
+            <dl class="decision-totals"><div><dt>Max listing offer</dt><dd id="max-offer">—</dd></div><div><dt>All-in at asking</dt><dd id="all-in">—</dd></div><div id="profit-total"><dt>Projected flip profit</dt><dd id="projected-profit">—</dd></div><div><dt>Checks done at pickup</dt><dd id="decision-checks" class="checks-count">—</dd></div></dl>
             <p id="money-error" class="error" role="alert"></p>
             <details class="desk-details"><summary>How the ceiling works</summary><div id="ceiling-math"></div></details>
             <p id="compat-status" class="desk-warning"></p>

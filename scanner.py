@@ -564,8 +564,18 @@ def find_in_details(part, listing, ram=None, require_inclusion=False):
     return None, None, None
 
 
+_EXTRA_EXCLUDED_BEFORE = re.compile(
+    r"\b(?:no|without|missing|not\s+included|w/o|excl(?:uding)?)\s+(?:a\s+|an\s+|the\s+|any\s+|cpu\s+|pc\s+)?$",
+    re.IGNORECASE,
+)
+_EXTRA_EXCLUDED_AFTER = re.compile(
+    r"^\s*(?:is\s+)?(?:not\s+included|missing|removed|absent|none)\b",
+    re.IGNORECASE,
+)
+
+
 def find_extras(listing):
-    """Coolers, PSUs, storage and cases. First match per kind, title first."""
+    """Coolers, PSUs, storage and cases. First non-excluded match per kind, title first."""
     sources = [("title", [listing["title"]])] + [
         (label, detail_lines(listing, key)) for key, label in DETAIL_SOURCES]
     extras = []
@@ -573,18 +583,23 @@ def find_extras(listing):
         for label, lines in sources:
             model = None
             for line in lines:
-                m = pattern.search(line)
-                if not m:
-                    continue
-                # "Cooler: Noctua NH-D15" -> use the part after the colon as the name
-                label_part, colon, value = line.partition(":")
-                if colon and m.start() < len(label_part):
-                    if not value.strip():
-                        continue  # a "Storage:" heading with the details on the next line
-                    model = value.strip()
-                else:
-                    model = m[0].strip()
-                break
+                for m in pattern.finditer(line):
+                    prefix = line[max(0, m.start() - 32):m.start()]
+                    suffix = line[m.end():m.end() + 28]
+                    if _EXTRA_EXCLUDED_BEFORE.search(prefix) or _EXTRA_EXCLUDED_AFTER.search(suffix):
+                        continue
+                    # "Cooler: Noctua NH-D15" -> use the part after the colon as the name
+                    label_part, colon, value = line.partition(":")
+                    if colon and m.start() < len(label_part):
+                        val_clean = value.strip()
+                        if not val_clean or re.fullmatch(r"(?:no|none|n/a|not\s+included|missing)", val_clean, re.I):
+                            continue
+                        model = val_clean
+                    else:
+                        model = m[0].strip()
+                    break
+                if model:
+                    break
             if model:
                 extras.append({"name": name, "model": model[:60], "source": label})
                 break
@@ -685,8 +700,9 @@ def score_listing(listing, search):
         # or when they name it precisely enough to get a better price (exact instead of a chipset average).
         vague = model is not None and "unknown" in model  # "RTX 2060 (VRAM unknown)"
         if has_details and not problem and (rank(price) < 2 or vague):
+            is_combo = bool(search.get("combo")) or "combo" in str(search.get("name") or "").lower()
             d_model, d_problem, d_source = find_in_details(part, listing, hints,
-                require_inclusion=search["name"] == "Combo" or bool(BUNDLE.search(title)))
+                require_inclusion=is_combo or bool(BUNDLE.search(title)))
             d_price = lookup(part, d_model) if d_model else None
             if model is None and d_problem:
                 problem = d_problem
@@ -782,6 +798,161 @@ def classify_flip_ready(listing, parts, flags):
     return True, ""
 
 
+# --- Minimum PC Flipping Filters — 2026 ---
+# Intel CPU:  i7-8700 / i5-10400 / i3-12100
+# AMD CPU:    Ryzen 5 2600 / Ryzen 7 2700
+# NVIDIA GPU: GTX 1070 / GTX 1660
+# AMD GPU:    RX 5600 XT / RX Vega 56
+_LEGACY_CPU_RE = re.compile(
+    r"\b(?:xeon|pentium|celeron|core\s*2|atom|athlon|phenom|fx[-\s]?\d{3,4}|a[468]|a1[02]|"
+    r"threadripper|epyc|sempron|opteron)\b",
+    re.IGNORECASE,
+)
+_LEGACY_MOBO_RE = re.compile(
+    r"\b(?:H110|B150|H170|Z170|Q150|Q170|B250|H270|Z270|Q250|Q270|"
+    r"X79|X99|X299|X399|TRX40)[A-Z0-9-]*\b",
+    re.IGNORECASE,
+)
+_WORKSTATION_GPU_RE = re.compile(
+    r"^(?:RTX\s+A\d+|Quadro\b|Tesla\b|T(?:400|600|1000)\b)",
+    re.IGNORECASE,
+)
+
+
+def cpu_meets_min_spec(model):
+    """Return (meets_minimum, reason) for a parsed CPU model under 2026 PC flipping minimums."""
+    m_str = (model or "").strip()
+    if not m_str:
+        return True, ""
+    if MOBILE_CPU.search(m_str):
+        return False, f"Mobile CPU ({m_str})"
+    if re.match(r"^Core\s+Ultra\s+[579]\s+\d{3}", m_str, re.IGNORECASE):
+        return True, ""
+    m = re.match(r"^(?:Core\s+)?i([3579])[\s-]?(\d{4,5})([a-z]{0,3})$", m_str, re.IGNORECASE)
+    if m:
+        tier = int(m[1])
+        num = int(m[2])
+        gen = num // 1000
+        if gen >= 12:
+            if tier >= 5 or (tier == 3 and num >= 12100):
+                return True, ""
+            return False, f"Below minimum Intel CPU ({m_str}; min i3-12100)"
+        if gen in (10, 11):
+            if tier >= 7 or (tier == 5 and num >= 10400):
+                return True, ""
+            return False, f"Below minimum Intel CPU ({m_str}; min i5-10400)"
+        if gen in (8, 9):
+            if tier >= 9 or (tier == 7 and (num >= 8700 or num == 8086)):
+                return True, ""
+            return False, f"Below minimum Intel CPU ({m_str}; min i7-8700)"
+        return False, f"Below minimum Intel CPU ({m_str}; min i7-8700)"
+    m = re.match(r"^Ryzen\s+([3579])\s+(?:PRO\s+)?(\d{4})([a-z0-9]{0,4})$", m_str, re.IGNORECASE)
+    if m:
+        tier = int(m[1])
+        num = int(m[2])
+        if tier >= 5 and num >= 2600:
+            return True, ""
+        return False, f"Below minimum AMD CPU ({m_str}; min Ryzen 5 2600 / Ryzen 7 2700)"
+    if _LEGACY_CPU_RE.search(m_str):
+        return False, f"Legacy or server CPU ({m_str})"
+    return True, ""
+
+
+def gpu_meets_min_spec(model):
+    """Return (meets_minimum, reason) for a parsed GPU model under 2026 PC flipping minimums."""
+    m_str = (model or "").strip()
+    if not m_str:
+        return True, ""
+    base = re.sub(r"\s+(?:\d+GB|\(VRAM unknown\))$", "", m_str, flags=re.IGNORECASE).strip()
+    if _WORKSTATION_GPU_RE.match(base):
+        return False, f"Workstation GPU ({m_str})"
+    m = re.match(r"^RTX\s+(\d{4})\b", base, re.IGNORECASE)
+    if m:
+        if int(m[1]) >= 2060:
+            return True, ""
+        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
+    m = re.match(r"^GTX\s+(\d{3,4})\b", base, re.IGNORECASE)
+    if m:
+        num = int(m[1])
+        if num >= 1660 or (1070 <= num <= 1080):
+            return True, ""
+        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
+    if re.match(r"^GT\s+\d+", base, re.IGNORECASE):
+        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
+    m = re.match(r"^(?:RX\s+)?Vega\s+(\d+)\b", base, re.IGNORECASE)
+    if m:
+        if int(m[1]) >= 56:
+            return True, ""
+        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
+    if re.match(r"^Radeon\s+VII\b", base, re.IGNORECASE):
+        return True, ""
+    m = re.match(r"^RX\s+(\d{3,4})(?:\s+(XTX|XT|GRE))?\b", base, re.IGNORECASE)
+    if m:
+        num = int(m[1])
+        suf = (m[2] or "").upper()
+        if num >= 7000:
+            ok = num >= 7600
+        elif num >= 6000:
+            ok = num >= 6600
+        elif num >= 5000:
+            ok = num >= 5700 or (num == 5600 and suf == "XT")
+        else:
+            ok = False
+        if ok:
+            return True, ""
+        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
+    if re.match(r"^(?:R[579]\s+\d{3}X?|HD\s+\d{4})\b", base, re.IGNORECASE):
+        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
+    m = re.match(r"^Arc\s+([A-Z])(\d{3})\b", base, re.IGNORECASE)
+    if m:
+        series = m[1].upper()
+        num = int(m[2])
+        if series > "B" or (series == "B" and num >= 570) or (series == "A" and num >= 580):
+            return True, ""
+        return False, f"Below minimum Intel GPU ({m_str})"
+    return True, ""
+
+
+def mobo_meets_min_spec(model):
+    """Return (meets_minimum, reason) for a motherboard under 2026 PC flipping minimums."""
+    m_str = (model or "").strip()
+    if not m_str:
+        return True, ""
+    if board_generation(m_str) == "DDR3":
+        return False, f"Legacy DDR3 motherboard ({m_str})"
+    if _LEGACY_MOBO_RE.search(m_str):
+        return False, f"Legacy or HEDT motherboard ({m_str})"
+    return True, ""
+
+
+def ram_meets_min_spec(model):
+    """Return (meets_minimum, reason) for RAM under 2026 PC flipping minimums."""
+    m_str = (model or "").strip()
+    if re.match(r"^DDR[23]\b", m_str, re.IGNORECASE):
+        return False, f"Legacy RAM ({m_str})"
+    return True, ""
+
+
+def meets_min_flip_spec(listing, parts):
+    """Return (True, '') if all identified parts meet the 2026 PC flipping minimums, else (False, reason)."""
+    for p in parts or []:
+        kind = p.get("part")
+        model = p.get("model") or ""
+        if kind == "cpu":
+            ok, reason = cpu_meets_min_spec(model)
+        elif kind == "gpu":
+            ok, reason = gpu_meets_min_spec(model)
+        elif kind == "mobo":
+            ok, reason = mobo_meets_min_spec(model)
+        elif kind == "ram":
+            ok, reason = ram_meets_min_spec(model)
+        else:
+            ok, reason = True, ""
+        if not ok:
+            return False, reason
+    return True, ""
+
+
 def apply_mobo_build_cap(parts, flags, force=False):
     """
     Cap inflated replacement-scarcity motherboard values for local PC builds.
@@ -833,6 +1004,7 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     parts_value = round(sum(p["value"] for p in parts), 2)
     profit = round(parts_value - cost, 2)
     flip_ready, flip_note = classify_flip_ready(listing, parts, flags)
+    min_spec_ok, min_spec_note = meets_min_flip_spec(listing, parts)
 
     # Low when any price is thin, a required part is missing, or a flag means the profit is a guess.
     low = not parts or bool(missing) or risky or any(p["confidence"] != "high" for p in parts)
@@ -851,6 +1023,8 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
         "confidence": "low" if low else "high",
         "flip_ready": flip_ready,
         "flip_note": flip_note,
+        "meets_min_spec": min_spec_ok,
+        "min_spec_note": min_spec_note,
         "flags": flags,
     }
     import local_flip
@@ -911,7 +1085,8 @@ def scan_all(reports=None, previous_listings=None, searches=None):
             errors.append(f"{search['name']} search failed: {e}")
             continue
         def exclude_old_combo(listing):
-            combo = search["name"] == "Combo" or BUNDLE.search(listing["title"])
+            is_combo = bool(search.get("combo")) or "combo" in str(search.get("name") or "").lower()
+            combo = is_combo or BUNDLE.search(listing["title"])
             excluded = bool(combo and ddr3_combo(listing))
             report["excluded_ddr3"] += int(excluded)
             return excluded
@@ -926,10 +1101,15 @@ def scan_all(reports=None, previous_listings=None, searches=None):
             prev = prev_index.get((search["name"], iid)) if iid else None
             if (prev is not None
                     and prev.get("price") == listing.get("price")
+                    and prev.get("shipping_unknown") == (listing.get("shipping") is None)
                     and prev.get("shipping") == (listing.get("shipping") or 0.0)
                     and prev.get("title") == listing.get("title")):
-                reused = {**prev, "post_date": listing.get("post_date", prev.get("post_date", "")),
-                          "image_url": listing.get("image_url") or prev.get("image_url", "")}
+                reused = {
+                    **prev,
+                    "post_date": listing.get("post_date", prev.get("post_date", "")),
+                    "image_url": listing.get("image_url") or prev.get("image_url", ""),
+                    "best_offer": listing.get("best_offer", prev.get("best_offer", False)),
+                }
                 scored.append(reused)
                 report["reused"] += 1
             else:
@@ -1017,8 +1197,29 @@ def scan_all(reports=None, previous_listings=None, searches=None):
                             or any(p["confidence"] != "high" for p in item["parts"])
                         )
                         item["confidence"] = "low" if low else "high"
+                        import local_flip
+                        lf = local_flip.estimate_local_flip(item, item["parts"], extras=item.get("extras"))
+                        item["local_flip"] = lf
+                        item["local_profit"] = lf["local_profit"]
+                        item["local_roi_pct"] = lf["local_roi_pct"]
+                        item["is_local_deal"] = lf["is_local_deal"]
                 scored.sort(key=lambda d: d["profit"], reverse=True)
-    return scored, errors
+    # Deduplicate by item_id across searches, keeping the record with more identified parts.
+    deduped = []
+    seen_ids = {}
+    for item in scored:
+        iid = item.get("item_id")
+        if not iid:
+            deduped.append(item)
+            continue
+        if iid not in seen_ids:
+            seen_ids[iid] = len(deduped)
+            deduped.append(item)
+        else:
+            existing = deduped[seen_ids[iid]]
+            if len(item.get("parts") or []) > len(existing.get("parts") or []):
+                deduped[seen_ids[iid]] = item
+    return deduped, errors
 
 
 def scan_fast_lane(reports=None, previous_listings=None):

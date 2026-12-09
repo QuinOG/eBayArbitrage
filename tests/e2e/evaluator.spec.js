@@ -11,7 +11,7 @@ test("editing, adding and removing parts recalculates profit and the price ceili
 
   // 300 + 200 + 100 = 600 parts. Tax 7.5% of 500 = 37.50. Profit 600 - 537.50 = 62.50.
   await expect(page.locator("#parts_value")).toHaveText("$600.00");
-  await expect(page.locator("#tax")).toHaveText("-$37.50");
+  await expect(page.locator("#tax")).toHaveText("$37.50");
   await expect(page.locator("#profit")).toHaveText("$62.50");
   // Ceiling for the $20 default target: (600 - 20) / 1.075 - 0 = 539.53
   await expect(page.locator("#max_price")).toHaveText("$539.53");
