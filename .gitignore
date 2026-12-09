@@ -19,6 +19,7 @@ data/prices_backup_*.csv
 data/details_cache.json
 data/bin_cache.db
 data/scan_cache.json
+data/alerts_sent.json
 
 # Local design checker reports and browser captures
 .taste-skill/

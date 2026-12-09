@@ -489,6 +489,62 @@ select {
   text-align: right;
 }
 
+.hero-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-secondary {
+  height: 36px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-strong);
+  background: var(--sheet-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 150ms var(--ease), border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+.btn-secondary:hover { color: var(--text); border-color: var(--line-hover); background: var(--btn-hover); }
+.btn-secondary:disabled { opacity: 0.55; cursor: progress; }
+
+.card-actions {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card-actions .open-desk { margin-top: 0; }
+
+.card-triage-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.card-triage-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper-elevated);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms var(--ease), border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+.card-triage-btn:hover { color: var(--text); border-color: var(--line-hover); }
+.card-triage-btn.bought-btn:hover { color: var(--green-bright); border-color: var(--line-accent); background: var(--green-soft); }
+.card-triage-btn.dismiss-btn:hover { color: var(--red); border-color: rgba(244, 63, 94, 0.35); background: var(--red-soft); }
+
 .hero-coverage {
   padding-top: 14px;
   border-top: 1px solid var(--line);

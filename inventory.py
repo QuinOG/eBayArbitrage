@@ -16,6 +16,7 @@ import time
 import uuid
 
 INVENTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "inventory.json")
+BUILDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "builds.json")
 _LOCK = threading.Lock()
 
 CATEGORIES = ("ram", "cpu", "mobo", "gpu", "storage", "psu", "case", "cooler")
@@ -470,3 +471,107 @@ def suggest_purchases(items, scanned_listings, limit=12):
 
     matches.sort(key=lambda m: m["score"], reverse=True)
     return matches[:limit]
+
+
+# ------------------------------------------------------------------
+# Actual Build & Local Flip Ledger (data/builds.json)
+# ------------------------------------------------------------------
+BUILD_STATUSES = ("building", "listed", "sold")
+
+
+def load_builds(path=BUILDS_FILE):
+    with _LOCK:
+        if not os.path.exists(path):
+            return []
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            return []
+
+
+def save_builds(builds, path=BUILDS_FILE):
+    with _LOCK:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(builds, f, indent=2)
+        os.replace(tmp, path)
+
+
+def normalize_build(body, existing_id=None):
+    name = str(body.get("name") or "").strip()
+    if not name or len(name) > 200:
+        raise ValueError("Enter a build name under 200 characters.")
+    status = str(body.get("status") or "building").strip().lower()
+    if status not in BUILD_STATUSES:
+        raise ValueError("Status must be building, listed, or sold.")
+    parts_summary = str(body.get("parts_summary") or "").strip()[:400]
+    try:
+        parts_cost = float(body.get("parts_cost") or 0.0)
+        extra_cost = float(body.get("extra_cost") or 0.0)
+        sale_price = float(body.get("sale_price") or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError("Costs and sale price must be numbers of 0 or more.")
+    if parts_cost < 0 or extra_cost < 0 or sale_price < 0:
+        raise ValueError("Costs and sale price must be 0 or more.")
+    total_cost = round(parts_cost + extra_cost, 2)
+    net_profit = round(sale_price - total_cost, 2) if status == "sold" and sale_price > 0 else None
+    notes = str(body.get("notes") or "").strip()[:400]
+    return {
+        "id": existing_id or ("bld-" + uuid.uuid4().hex[:8]),
+        "name": name,
+        "status": status,
+        "parts_summary": parts_summary,
+        "parts_cost": round(parts_cost, 2),
+        "extra_cost": round(extra_cost, 2),
+        "total_cost": total_cost,
+        "sale_price": round(sale_price, 2),
+        "net_profit": net_profit,
+        "notes": notes,
+        "created_at": body.get("created_at") or time.time(),
+        "sold_at": body.get("sold_at") or (time.time() if status == "sold" else None),
+    }
+
+
+def add_build(body, path=BUILDS_FILE):
+    rec = normalize_build(body)
+    builds = load_builds(path)
+    builds.insert(0, rec)
+    save_builds(builds, path)
+    return rec
+
+
+def update_build(build_id, body, path=BUILDS_FILE):
+    builds = load_builds(path)
+    for idx, cur in enumerate(builds):
+        if cur["id"] == build_id:
+            updated = normalize_build({**cur, **body}, existing_id=build_id)
+            builds[idx] = updated
+            save_builds(builds, path)
+            return updated
+    return None
+
+
+def delete_build(build_id, path=BUILDS_FILE):
+    builds = load_builds(path)
+    kept = [b for b in builds if b["id"] != build_id]
+    if len(kept) == len(builds):
+        return False
+    save_builds(kept, path)
+    return True
+
+
+def summarize_builds(builds):
+    sold = [b for b in builds if b.get("status") == "sold" and b.get("net_profit") is not None]
+    realized_profit = round(sum(b["net_profit"] for b in sold), 2)
+    total_invested = round(sum(b.get("total_cost", 0) for b in builds), 2)
+    avg_profit = round(realized_profit / len(sold), 2) if sold else 0.0
+    return {
+        "total_builds": len(builds),
+        "sold_count": len(sold),
+        "realized_profit": realized_profit,
+        "avg_profit": avg_profit,
+        "total_invested": total_invested,
+    }

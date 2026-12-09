@@ -356,3 +356,41 @@ def search_listings(category_id, *, age_hours=None, paginate=False, report=None)
             break
     print(f"Category {category_id}: {len(listings)} listings, {report['pages']} pages, last {age_hours} hours")
     return listings
+
+
+def search_ending_auctions(category_id, keywords="", minutes=90, limit=30):
+    """Fetch active US auctions ending within `minutes` sorted by endingSoonest."""
+    end_limit = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    filters = [
+        "buyingOptions:{AUCTION}",
+        f"conditionIds:{{{CONDITION_IDS}}}",
+        f"itemLocationCountry:{config.ITEM_LOCATION_COUNTRY}",
+        f"itemEndDate:[..{end_limit}]",
+    ]
+    params = {
+        "category_ids": category_id,
+        "filter": ",".join(filters),
+        "sort": "endingSoonest",
+        "limit": limit,
+    }
+    if keywords:
+        params["q"] = keywords
+    response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
+    if response.status_code != 200:
+        raise Exception(f"eBay auction search error: {response.status_code} {response.text}")
+    items = response.json().get("itemSummaries", [])
+    listings = []
+    for item in items:
+        try:
+            # Auctions use currentBidPrice when present.
+            if "currentBidPrice" in item and "price" not in item:
+                item = {**item, "price": item["currentBidPrice"]}
+            parsed = parse_item(item)
+            parsed.pop("created_dt", None)
+            parsed["end_date"] = item.get("itemEndDate", "")
+            parsed["bid_count"] = item.get("bidCount", 0)
+            parsed["buying_option"] = "AUCTION"
+            listings.append(parsed)
+        except ValueError:
+            continue
+    return listings
