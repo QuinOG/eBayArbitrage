@@ -1,0 +1,15 @@
+{
+  "name": "ebay-arbitrage-tests",
+  "private": true,
+  "description": "Test runner for the deal desk: JavaScript unit checks and the Playwright browser suite.",
+  "scripts": {
+    "test": "npm run test:python && npm run test:unit && npm run test:e2e && npm run test:mutations",
+    "test:python": "python -m coverage run -m unittest discover -s tests -t . && python -m coverage report",
+    "test:unit": "node tests/test_desk_model.js && node tests/test_parts.js && node tests/test_money_contracts.js",
+    "test:e2e": "playwright test",
+    "test:mutations": "python tests/mutation_check.py"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

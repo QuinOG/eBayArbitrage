@@ -1,0 +1,15 @@
+[
+  {
+    "id": "ram-ddr4-64g",
+    "category": "ram",
+    "name": "DDR4 3200 16GB Stick",
+    "quantity": 4,
+    "unit_cost": 0.0,
+    "platform": "",
+    "ram_type": "DDR4",
+    "capacity_gb": 16,
+    "speed_mhz": 3200,
+    "notes": "4 sticks total (64GB). Can split into two 32GB (2x16GB) gaming builds or one 64GB workstation build.",
+    "added_at": 1796777200.0
+  }
+]

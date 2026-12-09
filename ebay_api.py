@@ -9,6 +9,7 @@ Talks to eBay's official APIs. No scraping.
 import base64
 import html
 import json
+import math
 import os
 import re
 import threading
@@ -113,18 +114,32 @@ def get_shipping(item):
     for option in item.get("shippingOptions", []):
         cost = option.get("shippingCost", {}).get("value")
         if cost is not None:
-            costs.append(float(cost))
+            try:
+                cost = float(cost)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(cost) and cost >= 0:
+                costs.append(cost)
     return min(costs) if costs else None
 
 
 def parse_item(item):
+    money = item.get("price")
+    if not isinstance(money, dict) or money.get("currency", "USD") != "USD":
+        raise ValueError("eBay did not supply a USD purchase price. Enter a confirmed price manually.")
+    try:
+        price = float(money.get("value"))
+    except (TypeError, ValueError):
+        raise ValueError("eBay did not supply a purchase price. Enter a confirmed price manually.")
+    if not math.isfinite(price) or price < 0:
+        raise ValueError("eBay returned an invalid purchase price. Enter a confirmed price manually.")
     created_str = item.get("itemCreationDate", "")
     created = datetime.fromisoformat(created_str.replace("Z", "+00:00")) if created_str else None
     item_id = item.get("legacyItemId") or (item.get("itemId", "").split("|") + ["", ""])[1]
     return {
         "item_id": item_id,
         "title": item.get("title", ""),
-        "price": float(item.get("price", {}).get("value", 0)),
+        "price": price,
         "shipping": get_shipping(item),
         "condition": item.get("condition", "Not specified"),
         "listing_url": item.get("itemWebUrl", ""),
@@ -178,9 +193,15 @@ def fresh(entries):
 def load_details_cache():
     try:
         with open(DETAILS_CACHE_FILE, encoding="utf-8") as f:
-            return fresh(json.load(f))
+            entries = json.load(f)
     except (OSError, ValueError):  # no file yet, or a broken one
         return {}
+    if not isinstance(entries, dict):
+        return {}
+    # Keep only [timestamp, {...}] entries, so a damaged file can't stop app.py from starting.
+    return fresh({k: v for k, v in entries.items()
+                  if isinstance(v, list) and len(v) == 2 and isinstance(v[0], (int, float))
+                  and isinstance(v[1], dict)})
 
 
 DETAILS_CACHE = load_details_cache()
@@ -193,11 +214,18 @@ def save_details_cache():
         for key in DETAILS_CACHE.keys() - fresh(DETAILS_CACHE).keys():
             del DETAILS_CACHE[key]  # drop stale entries so memory doesn't grow forever
         entries = dict(DETAILS_CACHE)
+    # Write a temporary file first, so a failed save leaves the previous cache intact.
+    tmp = DETAILS_CACHE_FILE + ".tmp"
     try:
-        with open(DETAILS_CACHE_FILE, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(entries, f)
+        os.replace(tmp, DETAILS_CACHE_FILE)
     except OSError as e:
         print(f"Couldn't save {DETAILS_CACHE_FILE}: {e}")
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def get_details(item_id):
@@ -239,33 +267,92 @@ def html_to_lines(html_text):
     return [line for line in lines if line][:300]
 
 
-def search_listings(category_id):
-    """Newest fixed-price listings in one category, no older than config.MAX_LISTING_AGE_HOURS."""
+def search_listings(category_id, *, age_hours=None, paginate=False, report=None):
+    """Active fixed-price listings. Paginated searches cover the requested start-date window.
+
+    eBay caps each search at 10,000 results; report incomplete coverage rather than claiming all.
+    """
+    age_hours = config.MAX_LISTING_AGE_HOURS if age_hours is None else age_hours
+    end = datetime.now(timezone.utc)
+    cutoff = end - timedelta(hours=age_hours)
+    report = report if report is not None else {}
+    report.update(category_id=category_id, age_hours=age_hours, pages=0, fetched=0, invalid_listings=0,
+                  complete=False, date_unknown=0, warnings=[],
+                  since=cutoff.isoformat(), through=end.isoformat())
     filters = [
         "buyingOptions:{FIXED_PRICE}",   # auctions show the current bid, not the final price
         f"conditionIds:{{{CONDITION_IDS}}}",
         f"itemLocationCountry:{config.ITEM_LOCATION_COUNTRY}",
     ]
+    if paginate:
+        start_date = cutoff.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        # A fixed upper bound becomes invalid on later pages. Bound it locally instead.
+        filters.append(f"itemStartDate:[{start_date}]")
+    page_size = config.COMBO_PAGE_SIZE if paginate else config.LISTINGS_PER_SEARCH
     params = {
         "category_ids": category_id,
         "filter": ",".join(filters),
         "sort": "newlyListed",
-        "limit": config.LISTINGS_PER_SEARCH,
+        "limit": page_size,
     }
-    response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
-    if response.status_code == 401:
-        TOKEN_CACHE["token"] = None
-        response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
-    if response.status_code != 200:
-        raise Exception(f"Browse API error {response.status_code}: {response.text[:300]}")
-
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=config.MAX_LISTING_AGE_HOURS)
-    listings = []
-    for item in response.json().get("itemSummaries", []):
-        listing = parse_item(item)
-        created = listing.pop("created_dt")
-        if created and created < cutoff:
-            continue
-        listings.append(listing)
-    print(f"Category {category_id}: {len(listings)} listings from the last {config.MAX_LISTING_AGE_HOURS} hours")
+    listings, seen = [], set()
+    offset = 0
+    while True:
+        params = {**params, "offset": offset}
+        try:
+            response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
+            if response.status_code == 401:
+                TOKEN_CACHE["token"] = None
+                response = request_with_retry("GET", BROWSE_URL, headers=api_headers(), params=params)
+            if response.status_code != 200:
+                raise Exception(f"Browse API error {response.status_code}: {response.text[:300]}")
+            body = response.json()
+        except Exception as exc:
+            if not listings:
+                raise
+            report["warnings"].append(f"Search stopped at offset {offset}: {exc}")
+            break
+        report["pages"] += 1
+        report["total"] = body.get("total", 0)
+        for warning in body.get("warnings", []):
+            message = warning.get("message", "eBay returned a search warning.")
+            if message not in report["warnings"]:
+                report["warnings"].append(message)
+        items = body.get("itemSummaries", [])
+        report["fetched"] += len(items)
+        new_ids = 0
+        for item in items:
+            key = item.get("itemId") or item.get("legacyItemId")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            new_ids += 1
+            try:
+                listing = parse_item(item)
+            except ValueError:
+                report["invalid_listings"] += 1
+                continue
+            created = listing.pop("created_dt")
+            if created and (created < cutoff or created > end):
+                continue
+            if not created:
+                report["date_unknown"] += 1
+            listings.append(listing)
+        if not paginate:
+            report["complete"] = not body.get("next") and body.get("total", len(items)) <= page_size
+            break
+        if not body.get("next"):
+            if body.get("total", 0) > offset + len(items):
+                report["warnings"].append("eBay ended pagination before its reported total. Coverage is incomplete.")
+            report["complete"] = not report["warnings"]
+            break
+        if not items or not new_ids:
+            report["warnings"].append("eBay repeated a page or returned an empty page before the search ended.")
+            break
+        offset += page_size
+        if offset >= 10000:
+            report["warnings"].append("Reached eBay's 10,000-result search limit. Coverage is incomplete.")
+            break
+    print(f"Category {category_id}: {len(listings)} listings, {report['pages']} pages, last {age_hours} hours")
     return listings

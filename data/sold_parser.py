@@ -240,18 +240,22 @@ def money(s):
 
 def parse_file(path):
     # eBay titles can hold invisible marks (‎ and similar). Drop them so titles match and CSVs save.
-    lines = [re.sub(r"[​-‏⁠﻿]", "", l).strip()
-             for l in open(path, encoding="utf-8", errors="ignore")]
+    with open(path, encoding="utf-8", errors="ignore") as source:
+        lines = [re.sub(r"[​-‏⁠﻿]", "", line).strip() for line in source]
     sales = []
     for i, line in enumerate(lines):
         m = re.match(r"^Sold ([A-Z][a-z]{2} \d{1,2}, \d{4})$", line)
         if not m:
             continue
+        if i + 3 >= len(lines):
+            continue  # the copy stopped inside this listing
         date = datetime.strptime(m[1], "%b %d, %Y")
         title = lines[i + 1].replace("Opens in a new window or tab", "").strip()
         title = re.sub(r"[\u2010-\u2015]", "-", title)
         # GPU pages add a spec line ("Dell · 4 GB") before the condition
         specs = lines[i + 2] if "·" in lines[i + 2] else ""
+        if specs and i + 4 >= len(lines):
+            continue
         condition = lines[i + 3] if specs else lines[i + 2]
         if specs:
             title = title + " [" + specs + "]"

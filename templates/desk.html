@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en" data-type="software" data-radius="soft">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Evaluate used PC listings, plan an offer, and verify the hardware before you buy.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#090c0b">
+  <title>PC deal desk | Used components and builds</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/desk.css">
+  <link rel="icon" href="/static/fv.png">
+  <script src="/static/theme.js"></script>
+</head>
+<body class="desk-body">
+  <a class="desk-skip" href="#desk-main">Skip to deal</a>
+  <header class="site-header">
+    <div class="header-top">
+      <a class="title" href="/">
+        <span class="brand-badge" aria-hidden="true">
+          <svg class="mark" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 3h7.2l6.8 6.8-7.2 7.2L3 10.2z" stroke-linejoin="round"/>
+            <circle cx="7" cy="7" r="1.3" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        PC Deal Desk
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/" aria-current="page">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          Deal desk
+        </a>
+        <a href="/scanner">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 17 7"/><circle cx="12" cy="12" r="2"/></svg>
+          Scanner
+        </a>
+        <a href="/evaluate">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><path d="m16 16 2 2 4-4"/></svg>
+          Evaluator
+        </a>
+        <a href="/inventory">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+          Inventory
+        </a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light">
+          <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.99 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.78 9.79z"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+  <div class="desk-shell">
+    <aside class="desk-rail" aria-label="Saved deals">
+      <div class="rail-head">
+        <h2>Your deals</h2>
+        <button type="button" id="new-deal">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add deal
+        </button>
+      </div>
+      <label class="field">Find a saved deal
+        <span class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="saved-search" placeholder="Model or listing title">
+        </span>
+      </label>
+      <label class="field">Purpose<select id="saved-filter"><option value="all">All deals</option><option value="upgrade">Personal upgrade</option><option value="flip">Flip</option></select></label>
+      <div id="saved-list"></div>
+      <p class="rail-note">Saved in this browser only. Your private ceiling and seller notes stay here.</p>
+      <div class="rail-source"><span class="status-dot"></span> Manual intake is ready<p>eBay uses your existing Browse API access. Marketplace links are references; paste the text.</p></div>
+    </aside>
+    <main id="desk-main" class="desk-main">
+      <div class="desk-intro" data-enter>
+        <div class="desk-intro-top">
+          <div>
+            <p class="desk-kicker"><span class="status-dot" aria-hidden="true"></span>Used hardware · Buying decisions</p>
+            <h1>PC deal <span class="accent-word">desk</span></h1>
+            <p>Know what is included, what to ask, and what you can pay.</p>
+          </div>
+          <div class="demo-actions">
+            <span>Try a complete case</span>
+            <button type="button" data-demo="pc">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M12 16h.01"/></svg>
+              Load vague PC
+            </button>
+            <button type="button" data-demo="gpu">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="9" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/></svg>
+              Load used GPU
+            </button>
+          </div>
+        </div>
+        <div class="workflow-strip" aria-label="Deal desk workflow">
+          <div class="wf-step">
+            <span class="wf-num">01</span>
+            <div class="wf-copy"><strong>Intake</strong><span>Paste text or load an eBay link</span></div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-num">02</span>
+            <div class="wf-copy"><strong>Verify</strong><span>Separate stated specs from unknowns</span></div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-num">03</span>
+            <div class="wf-copy"><strong>Ceiling</strong><span>Calculate private max offer &amp; profit</span></div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-num">04</span>
+            <div class="wf-copy"><strong>Close</strong><span>Draft seller replies &amp; pickup checks</span></div>
+          </div>
+        </div>
+      </div>
+      <p id="desk-status" role="status" aria-live="polite"></p>
+      <section class="desk-panel intake" aria-labelledby="intake-title">
+        <div class="section-head"><h2 id="intake-title">Listing intake</h2><span id="capture-label">New deal</span><button type="button" id="toggle-intake" hidden aria-expanded="true">Edit listing details</button></div>
+        <form id="ebay-form" class="ebay-intake">
+          <label class="field">eBay link or item number<input id="ebay-link" type="text" placeholder="Load with the existing eBay integration"></label>
+          <button type="submit">Load eBay listing</button>
+        </form>
+        <form id="intake-form">
+          <div class="field-grid three">
+            <label class="field">Listing type<select id="kind"><option value="pc">Gaming PC</option><option value="gpu">Graphics card</option></select></label>
+            <label class="field">Your purpose<select id="intent"><option value="upgrade">Personal upgrade</option><option value="flip">Flip for resale</option></select></label>
+            <label class="field">Condition as stated<input id="condition" type="text" value="Not stated" maxlength="100"></label>
+          </div>
+          <label class="field">Facebook Marketplace or eBay link<input id="listing-url" type="url" placeholder="https://www.facebook.com/marketplace/item/..." maxlength="2048"></label>
+          <div class="field-grid title-price">
+            <label class="field">Listing title<input id="listing-title" type="text" maxlength="500" required placeholder="Keep the seller's wording"></label>
+            <label class="field">Asking price, USD<input id="price" data-money type="number" min="0" step="0.01" required></label>
+          </div>
+          <label class="field">Pasted listing text<textarea id="listing-text" rows="3" maxlength="30000" placeholder="Include the description and any part models. i7 + RTX is incomplete."></textarea></label>
+          <div class="intake-actions"><button type="submit" class="primary">Review listing evidence</button><p>Text is analyzed locally by this app. Nothing is sent to the seller.</p></div>
+        </form>
+        <p id="intake-error" class="error" role="alert"></p>
+      </section>
+      <div id="workspace" hidden>
+        <div class="workspace-head"><div><p class="desk-kicker" id="deal-source"></p><h2 id="deal-title"></h2></div><button type="button" id="save-deal" class="primary">Save deal</button></div>
+        <div id="stale-warning" class="desk-warning" hidden>Listing details changed. Review listing evidence again before using a draft or price limit.</div>
+        <div class="desk-tabs" role="tablist" aria-label="Deal workflow">
+          <button id="tab-evidence" type="button" role="tab" aria-selected="true" aria-controls="panel-evidence" data-tab="evidence">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            1. Evidence
+          </button>
+          <button id="tab-money" type="button" role="tab" aria-selected="false" aria-controls="panel-money" data-tab="money" tabindex="-1">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            2. Costs &amp; offer
+          </button>
+          <button id="tab-seller" type="button" role="tab" aria-selected="false" aria-controls="panel-seller" data-tab="seller" tabindex="-1">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            3. Seller &amp; pickup
+          </button>
+        </div>
+        <div class="desk-workgrid">
+          <div class="desk-content">
+            <section id="panel-evidence" class="desk-panel bento-stack" role="tabpanel" aria-labelledby="tab-evidence">
+              <div class="bento-card">
+                <div class="section-head">
+                  <div class="card-title-row">
+                    <span class="card-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg></span>
+                    <h3>What the listing supports</h3>
+                  </div>
+                  <span class="tag-outline">Seller claims</span>
+                </div>
+                <p class="section-note">A stated model still needs verification. Blank details never become assumed parts.</p>
+                <div id="part-evidence"></div>
+                <details class="desk-details"><summary>Legacy price references</summary><p id="reference-note"></p><div id="references"></div></details>
+              </div>
+              <div class="bento-grid">
+                <div class="bento-card">
+                  <div class="section-head subhead">
+                    <div class="card-title-row">
+                      <span class="card-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4"/><path d="M12 17h.01"/></svg></span>
+                      <h3>Questions that change the decision</h3>
+                    </div>
+                  </div>
+                  <ol id="questions" class="desk-list"></ol>
+                </div>
+                <div class="bento-card">
+                  <div class="section-head subhead">
+                    <div class="card-title-row">
+                      <span class="card-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+                      <h3>Compatibility still to confirm</h3>
+                    </div>
+                  </div>
+                  <ul id="compatibility" class="desk-list"></ul>
+                  <label class="field" style="margin-top:16px;">Your current PC and planned upgrade<textarea id="own-system" rows="3" placeholder="PSU model and connectors, case clearance, motherboard/BIOS, RAM, monitor..."></textarea></label>
+                  <label class="check-line"><input id="compat-confirmed" type="checkbox">I checked the relevant maker specifications against my own PC.</label>
+                </div>
+              </div>
+            </section>
+            <section id="panel-money" class="desk-panel" role="tabpanel" aria-labelledby="tab-money" hidden>
+              <h3>Acquisition costs</h3>
+              <p class="section-note">USD throughout. Enter applicable tax and costs. Optional cost fields start at $0.</p>
+              <div class="field-grid three">
+                <label class="field">Shipping to you<input id="shipping" data-money type="number" min="0" step="0.01" value="0"></label>
+                <label class="field">Repairs / upgrades<input id="repairs" data-money type="number" min="0" step="0.01" value="0"></label>
+                <label class="field">Pickup / travel<input id="pickup" data-money type="number" min="0" step="0.01" value="0"></label>
+                <label class="field">Purchase tax, %<input id="tax-rate" data-money type="number" min="0" max="100" step="0.01" value="{{ sales_tax_rate }}"></label>
+                <label class="field">All-in budget, private<input id="budget" data-money type="number" min="0" step="0.01" placeholder="Required for an upgrade"></label>
+                <label class="field">Target flip profit<input id="target" data-money type="number" min="0" step="0.01" value="0"></label>
+              </div>
+              <label class="check-line"><input id="tax-shipping" type="checkbox" {% if tax_on_shipping %}checked{% endif %}>Apply purchase tax to shipping too</label>
+              <div id="flip-fields">
+                <div class="section-head subhead"><h3>Choose a resale strategy</h3><span class="tag-outline">Your estimates</span></div>
+                <p class="section-note">These are projected proceeds. Blank part estimates are omitted. Fees apply to entered gross proceeds; include buyer-paid shipping if it is part of your fee base.</p>
+                <label class="field">Strategy used for your ceiling<select id="strategy"><option value="whole">Resell whole</option><option value="parts">Part out</option></select></label>
+                <div class="exit-inputs">
+                  <div><h4>Whole listing</h4>
+                    <label class="field">Gross resale estimate<input id="whole-resale" data-money type="number" min="0" step="0.01"></label>
+                    <label class="field">Selling fee, %<input id="whole-fee" data-money type="number" min="0" max="100" step="0.01" value="0"></label>
+                    <label class="field">Total fixed selling fees<input id="whole-fixed" data-money type="number" min="0" step="0.01" value="0"></label>
+                    <label class="field">Outbound shipping / packing<input id="whole-ship" data-money type="number" min="0" step="0.01" value="0"></label>
+                  </div>
+                  <div><h4>Part out</h4><div id="part-estimates"></div>
+                    <label class="field">Selling fee, %<input id="parts-fee" data-money type="number" min="0" max="100" step="0.01" value="0"></label>
+                    <label class="field">Total fixed selling fees<input id="parts-fixed" data-money type="number" min="0" step="0.01" value="0"></label>
+                    <label class="field">Total outbound shipping / packing<input id="parts-ship" data-money type="number" min="0" step="0.01" value="0"></label>
+                  </div>
+                </div>
+                <div id="exit-comparison"></div>
+              </div>
+                <details class="desk-details"><summary>Add a comp with its provenance</summary>
+                  <p>Manual references only. An asking price is not a completed sale. Comps never fill resale estimates automatically.</p>
+                  <form id="comp-form">
+                    <label class="field">Exact model and variant<input id="comp-model" required maxlength="200"></label>
+                    <label class="field">Source URL<input id="comp-url" type="url" required></label>
+                    <div class="field-grid two"><label class="field">Sale / observation date<input id="comp-date" type="date" required></label><label class="field">Condition<input id="comp-condition" required maxlength="100"></label></div>
+                    <div class="field-grid two"><label class="field">Price including shipping, USD<input id="comp-price" type="number" min="0" step="0.01" required></label><label class="field">Price type<select id="comp-type"><option value="asking">Asking price</option><option value="sold">Reported sold price</option></select></label></div>
+                    <button type="submit">Add comp reference</button>
+                  </form><p id="comp-error" class="error" role="alert"></p><div id="comps"></div>
+                </details>
+                <details id="actual-fields" class="desk-details"><summary>Record actual cash recovery</summary>
+                  <p>Enter actual cash separately. Remaining inventory is not recovered cash. Mark complete only after all sales and costs are settled.</p>
+                  <div class="field-grid two">
+                    <label class="field">Actual purchase + acquisition costs<input id="actual-spent" data-money type="number" min="0" step="0.01"></label>
+                    <label class="field">Gross cash actually recovered<input id="actual-recovered" data-money type="number" min="0" step="0.01"></label>
+                    <label class="field">Actual selling fees + shipping<input id="actual-selling" data-money type="number" min="0" step="0.01"></label>
+                    <label class="field">Remaining inventory notes<input id="inventory-notes" type="text" maxlength="500"></label>
+                  </div>
+                  <label class="check-line"><input id="sales-complete" type="checkbox">All inventory sold and costs settled</label><div id="actual-result"></div>
+                </details>
+            </section>
+            <section id="panel-seller" class="desk-panel" role="tabpanel" aria-labelledby="tab-seller" hidden>
+              <h3>First seller message</h3>
+              <label class="field">Draft for you to review<textarea id="first-draft" rows="7"></textarea></label>
+              <div class="button-row"><button type="button" data-copy="first-draft">Copy first message</button><a class="desk-button listing-action" target="_blank" rel="noopener noreferrer">Open listing</a></div>
+              <div class="section-head subhead"><h3>Seller reply</h3><span class="tag-outline">Unverified</span></div>
+              <label class="field">Paste the seller's reply<textarea id="seller-reply" rows="4" maxlength="10000"></textarea></label>
+              <div class="field-grid two"><label class="field">Seller's counter price, USD<input id="seller-price" data-money type="number" min="0" step="0.01" placeholder="Confirm explicitly; never guessed from text"></label><label class="check-line"><input id="seller-firm" type="checkbox">Seller says price is firm</label></div>
+              <p class="section-note">Reply text stays as seller evidence. To update part models, add the stated specs to the listing text and review evidence again.</p>
+              <button type="button" id="suggest-reply">Suggest next reply</button>
+              <label class="field draft-label">Suggested reply<textarea id="next-draft" rows="5" readonly></textarea></label>
+              <div class="button-row"><button type="button" data-copy="next-draft">Copy next reply</button><a class="desk-button listing-action" target="_blank" rel="noopener noreferrer">Open listing</a></div>
+              <p class="section-note">You review and send inside the marketplace. Drafts make no binding offer. Your ceiling is never included.</p>
+              <div class="section-head subhead"><h3>Meetup checklist</h3><span id="verified-count" class="tag-outline"></span></div>
+              <p class="section-note">Check a box only for something you personally verified. Seller screenshots and replies do not check these boxes.</p>
+              <div id="pickup-checklist"></div>
+              <label class="field">Your pickup observations<textarea id="pickup-notes" rows="4" placeholder="Record test results, temperatures, faults and any reason to walk away."></textarea></label>
+            </section>
+          </div>
+          <aside class="decision-panel desk-panel" aria-label="Private buying decision">
+            <p class="desk-kicker">Private / Never copied</p>
+            <h3 id="next-action">Set a price limit</h3><p id="decision-reason"></p>
+            <dl class="decision-totals"><div><dt>All-in at asking</dt><dd id="all-in">—</dd></div><div><dt>Max listing offer</dt><dd id="max-offer">—</dd></div><div id="profit-total"><dt>Projected flip profit</dt><dd id="projected-profit">—</dd></div></dl>
+            <p id="money-error" class="error" role="alert"></p>
+            <details class="desk-details"><summary>How the ceiling works</summary><div id="ceiling-math"></div></details>
+            <p id="compat-status" class="desk-warning"></p>
+            <p class="decision-foot">A price that fits still needs a working part and the right fit for your PC.</p>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/parts.js"></script>
+  <script src="/static/desk-model.js"></script>
+  <script src="/static/desk.js"></script>
+</body>
+</html>

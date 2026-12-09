@@ -17,3 +17,18 @@ data/prices_backup_*.csv
 
 # Item descriptions saved by the scanner (ebay_api.py)
 data/details_cache.json
+
+# Local design checker reports and browser captures
+.taste-skill/
+
+# Private remote-test credentials, binaries and runtime logs
+.remote-test/
+
+# Test dependencies and generated evidence
+node_modules/
+test-results/
+playwright-report/
+.coverage
+.coverage.*
+htmlcov/
+.test-artifacts/

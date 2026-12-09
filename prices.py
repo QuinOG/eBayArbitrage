@@ -14,6 +14,8 @@ import csv
 import os
 import re
 
+import active_bin
+import config
 from data.sold_parser import CHIPSET
 
 PRICES_FILE = os.path.join(os.path.dirname(__file__), "data", "prices.csv")
@@ -55,8 +57,28 @@ def fallback_models(part, model):
     return []
 
 
+def _merge_with_bin(part, model, csv_row):
+    """Apply strict active BIN cap/fallback when a fresh cached BIN estimate exists."""
+    if not config.ACTIVE_BIN_ENABLED or not model or "unknown" in model:
+        return csv_row
+    bin_row = active_bin.get_cached(part, model)
+    if not bin_row:
+        return csv_row
+    if csv_row is None:
+        return bin_row
+    # Strict rule: replace low-confidence or chipset-fallback CSV rows with active BIN,
+    # and cap high-confidence CSV rows so they never exceed the discounted active BIN floor.
+    if csv_row.get("confidence") == "low" or csv_row.get("kind") == "fallback":
+        return bin_row
+    if bin_row["value"] < csv_row["value"]:
+        return bin_row
+    return csv_row
+
+
 def lookup(part, model):
     """Return {"value", "sales", "confidence", "kind", "priced_as"} or None if there's no data."""
+    if (part, model) in config.PRICE_REVIEWS:
+        return None
     if part == "gpu" and model.endswith(" (VRAM unknown)"):
         # "RTX 3060 (VRAM unknown)": price it as the cheapest memory size that card came in.
         # This comes before the "(VRAM unknown)" row itself, which mixes sales of every size.
@@ -65,11 +87,18 @@ def lookup(part, model):
                 if p == "gpu" and re.fullmatch(re.escape(base) + r" \d+GB", name)]
         if rows:
             _, name, row = min(rows, key=lambda x: x[0])
+            if (part, name) in config.PRICE_REVIEWS:
+                return None  # the cheapest size is withheld, so the floor price is unknown
             return {**row, "kind": "fallback", "confidence": "low", "priced_as": name}
     row = PRICES.get((part, model))
     if row:
-        return {**row, "priced_as": model}
+        return _merge_with_bin(part, model, {**row, "priced_as": model})
+    bin_only = _merge_with_bin(part, model, None)
+    if bin_only:
+        return bin_only
     for backup in fallback_models(part, model):
+        if (part, backup) in config.PRICE_REVIEWS:
+            continue
         row = PRICES.get((part, backup))
         if row:
             return {**row, "priced_as": backup}

@@ -63,8 +63,9 @@ MOBILE_CPU = re.compile(r"\d(?:U|H|HQ|HS|HX|Y)$")  # "Core i5-8265U", "Ryzen 5 5
 
 # Desktop titles mix many parts, which confuses the RAM and board extractors.
 # These remove text that belongs to other parts before we look for RAM or a board.
-GPU_MEMORY = re.compile(r"(\b(?:rtx|gtx|gt|rx|arc)\s*-?\s*[a-z]?\d{3,4}(?:\s*(?:ti|super|xtx|xt|gre))*)"
+GPU_MEMORY = re.compile(r"(\b(?:rtx|gtx|gt|rx|arc|quadro)\s*-?\s*[a-z]?\d{3,4}(?:\s*(?:ti|super|xtx|xt|gre))*)"
                         r"\s*(?:\d|1[0-2]|16|20|24|32(?=\s*gb\s*gddr))\s*gb\b", re.IGNORECASE)
+BANDWIDTH = re.compile(r"\b\d+(?:\.\d+)?\s*gb(?:it)?\s*(?:/\s*s(?:ec)?\b|ps\b)", re.IGNORECASE)
 # "8GB nVIDIA RTX 3070": the GPU's memory written before its name
 GPU_MEMORY_BEFORE = re.compile(r"\b\d{1,2}\s*gb\s+(?=(?:(?:nvidia|amd|geforce|radeon)\s+)*(?:rtx|gtx|gt|rx|arc)\b)",
                                re.IGNORECASE)
@@ -138,6 +139,7 @@ def clean_title(part, title):
         title = STORAGE.sub(" ", title)        # "1TB", "512GB SSD" -> removed
         title = OTHER_SIZES.sub(" ", title)    # "8GB GPU", "12GB GDDR6" -> removed
     if part == "ram":
+        title = BANDWIDTH.sub(" ", title)  # "32Gb/s M.2" is a speed, not 32GB of RAM
         title = re.sub(r"\blpddr\d\w*", " ", title, flags=re.IGNORECASE)  # soldered to the board, can't be resold
         title = re.sub(r"\b(pc[345]l?)\s+-\s*(?=\d)", r"\1-", title, flags=re.IGNORECASE)  # "PC3 - 10600" -> "PC3-10600"
         title = normalize_ram_layout(title)
@@ -279,10 +281,45 @@ def split_sentences(lines):
     return [s.strip() for line in lines for s in SENTENCE_END.split(line) if s and s.strip()]
 
 
+# eBay store templates paste the seller's other listings under this heading.
+OTHER_LISTINGS = re.compile(r"^\W*you (?:might|may) also like\W*$", re.IGNORECASE)
+# "DOES NOT INCLUDE:" or "Also not included: RAM, drives" starts a list of what's missing.
+EXCLUSION_LIST = re.compile(r"\b(?:not included|(?:does not|doesn'?t|do not) include)\s*:\s*(.*)", re.IGNORECASE)
+
+
+def description_lines(listing):
+    """The description, up to where it stops being about this listing."""
+    lines = []
+    for line in listing.get("description") or []:
+        if OTHER_LISTINGS.search(line):
+            break
+        lines.append(line)
+    return lines
+
+
+LIST_ITEMS = re.compile(r"[,;/&]|\b(?:or|and)\b", re.IGNORECASE)
+
+
+def excluded_entries(lines):
+    """Each item named in a "not included" list, inline or on the lines under its heading."""
+    entries, under_heading = [], False
+    for line in lines:
+        m = EXCLUSION_LIST.search(line)
+        if m:
+            under_heading = not m[1].strip()
+            entries += LIST_ITEMS.split(m[1].split(". ")[0])
+        elif under_heading:
+            # A heading, a "label: value" line or a long sentence ends the list.
+            under_heading = len(line) <= 80 and ":" not in line and not re.match(r"\W*(?:what'?s )?includ", line, re.I)
+            if under_heading:
+                entries += LIST_ITEMS.split(line)
+    return entries
+
+
 def detail_lines(listing, key):
     """The lines of the item specifics or description that can describe what's for sale."""
     lines = []
-    source = listing.get(key) or []
+    source = description_lines(listing) if key == "description" else listing.get(key) or []
     for line in (split_sentences(source) if key == "description" else source):
         if NOT_INCLUDED.search(line):
             continue
@@ -304,6 +341,81 @@ EXTRAS = [
 
 DETAIL_SOURCES = (("specifics", "item specifics"), ("description", "description"))
 PRICE_RANK = {"exact": 2, "fallback": 1}
+
+# These describe another system or a test setup, not what the seller is offering.
+HISTORICAL_PARTS = re.compile(
+    r"\b(?:my|our|the)\s+(?:(?:old|previous|former)\s+)?(?:pc|system|build)\s+(?:ran|had|used)\b|"
+    r"\b(?:old|previous|replacement|new)\s+(?:pc|system|build)\b|"
+    r"\b(?:i|we)\s+(?:have\s+)?upgraded\s+to\b|\b(?:tested|paired|benchmarked|used)\s+(?:it\s+)?(?:with|in|on)\b|"
+    r"\bsystem\s+info\s+screenshot\b|\bshowing\b.{0,60}\brunning\s+(?:on|in)\b",
+    re.I)
+GPU_INCLUDED = re.compile(r"^\s*(?:gpu|graphics(?:\s+card)?|video\s*card)\s*:|"
+                          r"\b(?:includes?|included|comes\s+with|bundled\s+with|equipped\s+with)\b", re.I)
+# Sentences about memory that isn't a resellable stick in the box: what a board can take, an Optane
+# drive, or memory soldered down.
+NOT_A_RAM_STICK = re.compile(
+    r"\b(?:memory|ram|dimm)\s+support|\d\s*gb\s+(?:\S+\s+)?supported\b|\bcan\s+(?:handle|hold|take|accept|support)\b|"
+    r"\bif\s+you\s+(?:want|need|plan|wish|upgrade|decide)\b|"
+    r"\boptane\b|\blpddr|\bsoldered\b|\bunified\s+memory\b|\bddr\d\s+on-?board\b|\bon-?board\s+ram\b", re.IGNORECASE)
+PART_ALIASES = {"cpu": "cpu|processor", "mobo": "motherboard|mobo|board", "ram": "ram|memory",
+                "gpu": "gpu|graphics(?: card)?|video card"}
+
+
+def part_excluded(part, listing):
+    aliases = PART_ALIASES[part]
+    before = r"\b(?:no|without|w/o|missing)\s+(?:a\s+|the\s+)?(?:" + aliases + r")\b" + NOT_A_COOLER
+    after = r"\b(?:" + aliases + r")\s*:?\s*(?:is\s+)?(?:not included|missing|removed|not supplied|sold separately)\b"
+    description = description_lines(listing)
+    # The entry must be the part itself: "Motherboard box" and "CPU cooler" are accessories.
+    listed = r"\W*(?:(?:a|any|the)\s+)?(?:" + aliases + r")(?:\s+(?:modules?|sticks?|chips?))?\s*(?:$|[(.!)])"
+    if any(re.match(listed, entry, re.I) for entry in excluded_entries(description)):
+        return True
+    lines = [listing["title"], *(listing.get("specifics") or []), *description]
+    for line in lines:
+        if re.search(before + "|" + after, line, re.I):
+            return True
+        pattern = GPU_NAME if part == "gpu" else CPU_NAME if part == "cpu" else None
+        for model in pattern.finditer(line) if pattern else []:
+            if re.match(r"\s*(?:is\s+)?(?:not included|sold separately|removed)\b", line[model.end():], re.I):
+                return True
+            if re.search(r"\b(?:no|without)\s*$", line[:model.start()], re.I):
+                return True
+    return False
+
+
+def part_detail_lines(part, listing, key, require_inclusion=False):
+    lines = [line for line in detail_lines(listing, key) if not HISTORICAL_PARTS.search(line)]
+    if part == "ram":
+        # detail_lines cuts at "support", so test the whole sentence before the cut.
+        source = split_sentences(description_lines(listing)) if key == "description" else listing.get(key) or []
+        unfit = [line for line in source if NOT_A_RAM_STICK.search(line)]
+        lines = [line for line in lines if not any(whole.startswith(line) for whole in unfit)]
+    if part == "gpu" and require_inclusion:
+        lines = [line for line in lines if GPU_INCLUDED.search(line)]
+    return lines
+
+
+def damage_mention(text):
+    for match in MOBO_JUNK.finditer(text):
+        prefix = re.split(r"[.;!?]|\b(?:but|however)\b", text[:match.start()], flags=re.I)[-1]
+        negated = r"\b(?:no|without|never|not)\s+(?:(?:known|physical|any|signs?|of|bent|pins?|broken|damaged|ports?|or|and)\b[\s,]*)*$"
+        if not re.search(negated, prefix, re.I):
+            return match
+    return None
+
+
+def soldered_ram(listing):
+    """True when the memory is part of the board (laptop boards, mini PCs), so it can't be sold on its own."""
+    specifics = listing.get("specifics") or []
+    if any(re.match(r"memory type:.*lpddr|number of memory slots:\s*0\s*$", line, re.I) for line in specifics):
+        return True
+    return any(re.search(r"\blpddr|raspberry\s*pi", line, re.I)
+               for line in [listing["title"], *description_lines(listing)])
+
+
+# The seller says it doesn't work. "Untested" is only flagged.
+BROKEN = re.compile(r"\bnot\s+working\b|\bfor\s+(?:parts|repair)\b|\bparts\s*(?:/|or)\s*repair\b|\bdefective\b|"
+                    r"\bno\s+post\b(?!\s*(?:issues?|problems?))", re.IGNORECASE)
 
 
 def rank(price):
@@ -373,6 +485,18 @@ def find_part(part, text, allow_chipset=True, ram=None):
         return (models[0], None) if models else (None, None)
     if part == "ram":
         return find_ram(text, ram or {}), None
+    if part == "gpu":
+        mentions = list(re.finditer(r"\b(?:RTX|GTX|GT|RX|Arc)\s*-?\s*[AB]?\d{3,4}(?:\s*(?:Ti|Super|XTX|XT|GRE))*", text, re.I))
+        if len(mentions) > 1:
+            models = []
+            for i, mention in enumerate(mentions):
+                end = mentions[i + 1].start() if i + 1 < len(mentions) else len(text)
+                found = extract_gpu(text[mention.start():end])
+                if found:
+                    models.append(found[1])
+            if models:
+                model = best_model(part, models)
+                return (model, None) if model else (None, f"several GPU models ({', '.join(dict.fromkeys(models))})")
     extract = {"mobo": extract_mobo, "gpu": extract_gpu}[part]
     found = extract(text)
     if found:
@@ -389,12 +513,15 @@ def find_part(part, text, allow_chipset=True, ram=None):
 
 def same_part(part, a, b):
     """True when two names found for a part are the same item described with more or less detail."""
-    if a.startswith(b) or b.startswith(a):
+    if a == b:
+        return True
+    if part == "gpu":
+        base_a, base_b = (re.sub(r" \d+GB$| \(VRAM unknown\)$", "", m) for m in (a, b))
+        return base_a == base_b and ("unknown" in a or "unknown" in b)
+    if part == "mobo" and (a.startswith(b + " ") or b.startswith(a + " ")):
         return True
     if part == "ram":  # "DDR4 Desktop 16GB (1x16GB)" and "DDR4 Desktop 16GB (2x8GB) 3200": same type and size
         return a.split()[:3] == b.split()[:3]
-    if part == "gpu":  # "RTX 3060 (VRAM unknown)" and "RTX 3060 12GB"
-        return a.replace(" (VRAM unknown)", "") in b or b.replace(" (VRAM unknown)", "") in a
     return False
 
 
@@ -405,12 +532,12 @@ def best_model(part, models):
     return max(models, key=lambda m: (rank(lookup(part, m)), "unknown" not in m, len(m)))
 
 
-def find_in_details(part, listing, ram=None):
+def find_in_details(part, listing, ram=None, require_inclusion=False):
     """
     Look for a part in the item specifics, then the description, line by line.
     Returns (model, problem, source). If a source names several different models, none is picked.
     """
-    sources = [(label, detail_lines(listing, key)) for key, label in DETAIL_SOURCES]
+    sources = [(label, part_detail_lines(part, listing, key, require_inclusion)) for key, label in DETAIL_SOURCES]
     for allow_chipset in (False, True):  # a full board name anywhere beats a bare chipset
         found = {}  # model -> where it was first seen
         for label, lines in sources:
@@ -528,6 +655,14 @@ def score_listing(listing, search):
 
     has_details = bool(listing.get("specifics") or listing.get("description"))
     wanted, required, quantity, missing, flags = listing_kind(title, search)  # missing starts with excluded parts
+    for part in list(wanted):
+        if part_excluded(part, listing):
+            wanted.remove(part)
+            missing.append({"part": part, "name": PART_NAMES[part]})
+            flags.append(f"Listing says the {PART_NAMES[part]} isn't included. Counted as $0.")
+    if "ram" in wanted and soldered_ram(listing):
+        wanted.remove("ram")
+        flags.append("RAM is soldered to the board, so it has no separate resale value.")
     risky = quantity > 1  # True when a flag means the profit is a guess
     prebuilt = bool(PREBUILT.search(title))
     small = bool(SMALL_PC.search(title))
@@ -550,7 +685,8 @@ def score_listing(listing, search):
         # or when they name it precisely enough to get a better price (exact instead of a chipset average).
         vague = model is not None and "unknown" in model  # "RTX 2060 (VRAM unknown)"
         if has_details and not problem and (rank(price) < 2 or vague):
-            d_model, d_problem, d_source = find_in_details(part, listing, hints)
+            d_model, d_problem, d_source = find_in_details(part, listing, hints,
+                require_inclusion=search["name"] == "Combo" or bool(BUNDLE.search(title)))
             d_price = lookup(part, d_model) if d_model else None
             if model is None and d_problem:
                 problem = d_problem
@@ -587,7 +723,8 @@ def score_listing(listing, search):
                 else:
                     flags.append(f"RAM type not stated with the RAM. {gen} taken from {gen_source}.")
         if price is None:
-            flags.append(f"No price data for {name} '{model}'. Counted as $0.")
+            flags.append(config.PRICE_REVIEWS.get((part, model)) or
+                         f"No price data for {name} '{model}'. Counted as $0.")
         elif part == "mobo" and price["kind"] == "fallback":
             risky = True
             if model == price["priced_as"]:
@@ -607,12 +744,17 @@ def score_listing(listing, search):
         names = ", ".join(f"{e['name']} ({e['model']})" for e in extras)
         flags.append(f"No price data for: {names}. Counted as $0.")
 
-    junk = next((m for m in map(MOBO_JUNK.search, listing.get("description") or []) if m), None)
+    junk = next((m for m in map(damage_mention, description_lines(listing)) if m), None)
     if junk:
         flags.append(f"Description mentions '{junk[0]}'. Values assume working parts.")
-    if MOBO_JUNK.search(title):
+    if damage_mention(title):
         flags.append("Title suggests parts may be damaged or untested. Values assume working parts.")
-    if junk or MOBO_JUNK.search(title):
+    if junk or damage_mention(title):
+        risky = True
+    if BROKEN.search(title) or "not working" in (listing.get("condition") or "").lower():
+        for row in parts:
+            row.update(value=0.0, confidence="none")
+        flags.append("Sold as not working or for parts. Working-part prices don't apply, so nothing is valued.")
         risky = True
     return with_totals(listing, search, parts, missing, extras, flags, risky)
 
@@ -620,7 +762,8 @@ def score_listing(listing, search):
 def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     """Adds the tax, parts value and profit to a scored listing. risky: a flag means the profit is a guess."""
     shipping = listing.get("shipping")
-    if shipping is None:
+    shipping_unknown = shipping is None or bool(listing.get("shipping_unknown"))
+    if shipping_unknown:
         risky = True
         flags.append("Shipping cost unknown. Counted as $0.")
         shipping = 0.0
@@ -637,6 +780,7 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     return {
         **listing,
         "search": search["name"],
+        "shipping_unknown": shipping_unknown,
         "shipping": shipping,
         "parts": parts,
         "missing": missing,
@@ -650,26 +794,106 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     }
 
 
-def scan_all():
+def ddr3_combo(listing):
+    """Exclude supported DDR3 identifications, keeping unknown platforms for review."""
+    lines = [listing["title"], *part_detail_lines("ram", listing, "specifics"), *part_detail_lines("ram", listing, "description")]
+    if any(re.search(r"\b(?:DDR\s*3L?\b|PC3L?[-\s])", line, re.I) for line in lines):
+        return True
+    for line in lines:
+        board = find_part("mobo", line)[0]
+        cpu = find_part("cpu", line)[0]
+        if board and board_generation(board) == "DDR3":
+            return True
+        if cpu and cpu_generation(cpu) == "DDR3":
+            return True
+    return False
+
+
+def scan_all(reports=None):
     """Run every search in config.SEARCHES. Returns (scored listings sorted by profit, error messages)."""
     from concurrent.futures import ThreadPoolExecutor
     from ebay_api import get_details, save_details_cache, search_listings  # here so tests run without API keys
 
     scored, errors = [], []
+    reports = reports if reports is not None else []
     for search in config.SEARCHES:
+        report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0}
+        reports.append(report)
         try:
-            listings = search_listings(search["category_id"])
+            listings = search_listings(search["category_id"], age_hours=search.get("age_hours"),
+                                       paginate=search.get("paginate", False), report=report)
         except Exception as e:
             errors.append(f"{search['name']} search failed: {e}")
             continue
+        def exclude_old_combo(listing):
+            combo = search["name"] == "Combo" or BUNDLE.search(listing["title"])
+            excluded = bool(combo and ddr3_combo(listing))
+            report["excluded_ddr3"] += int(excluded)
+            return excluded
+
+        # Skip obvious DDR3 platforms before spending a detail API request.
+        listings = [listing for listing in listings if not exclude_old_combo(listing)]
         if search.get("details"):
             # Read the description too, 8 listings at a time. Titles often leave out the RAM or GPU.
             with ThreadPoolExecutor(max_workers=8) as pool:
                 details = pool.map(lambda l: get_details(l["item_id"]) if l.get("item_id") else {}, listings)
                 listings = [{**l, **d} for l, d in zip(listings, details)]
-        scored += [score_listing(l, search) for l in listings]
+            report["details_failed"] = sum(not (l.get("specifics") or l.get("description")) for l in listings)
+            listings = [listing for listing in listings if not exclude_old_combo(listing)]
+        report["analyzed"] = len(listings)
+        errors.extend(f"{search['name']}: {warning}" for warning in report.get("warnings", []))
+        for listing in listings:
+            result = score_listing(listing, search)
+            if search.get("details") and not (listing.get("specifics") or listing.get("description")):
+                result["flags"].append("Item details unavailable. Parts and memory type checked from title only.")
+                result["confidence"] = "low"
+            scored.append(result)
     save_details_cache()
     scored.sort(key=lambda d: d["profit"], reverse=True)
+    # Stage 2: strict active BIN verification for candidate deals so 1-sold outliers
+    # and stale chipset averages are capped against real current Buy-It-Now floors.
+    if config.ACTIVE_BIN_ENABLED:
+        import active_bin
+        if active_bin._can_call_live_ebay():
+            to_verify = []
+            seen_models = set()
+            for item in scored:
+                if item["profit"] < 0:
+                    break
+                for p in item["parts"]:
+                    key = (p["part"], p["model"])
+                    if p["part"] in ("mobo", "cpu", "gpu") and key not in seen_models and "unknown" not in p["model"]:
+                        if active_bin.get_cached(p["part"], p["model"]) is None:
+                            seen_models.add(key)
+                            to_verify.append(key)
+                            if len(to_verify) >= config.ACTIVE_BIN_MAX_LIVE_PER_SCAN:
+                                break
+                if len(to_verify) >= config.ACTIVE_BIN_MAX_LIVE_PER_SCAN:
+                    break
+            if to_verify:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(lambda k: active_bin.fetch_active_bin(k[0], k[1]), to_verify))
+                # Re-score candidate listings whose parts now have fresh active BIN caps.
+                for idx, item in enumerate(scored):
+                    if item["profit"] < 0:
+                        break
+                    updated = False
+                    for p in item["parts"]:
+                        new_price = lookup(p["part"], p["model"])
+                        if new_price and new_price["kind"] == "active_bin" and new_price["value"] != p["value"]:
+                            p["value"] = round(new_price["value"] * p.get("quantity", 1), 2)
+                            p["sales"] = new_price["sales"]
+                            p["confidence"] = new_price["confidence"]
+                            p["kind"] = "active_bin"
+                            p["priced_as"] = new_price["priced_as"]
+                            updated = True
+                    if updated:
+                        parts_value = round(sum(p["value"] for p in item["parts"]), 2)
+                        total_cost = item["price"] + item["shipping"] + item["tax"]
+                        item["parts_value"] = parts_value
+                        item["profit"] = round(parts_value - total_cost, 2)
+                        item["margin"] = round(item["profit"] / parts_value * 100) if parts_value > 0 else 0
+                scored.sort(key=lambda d: d["profit"], reverse=True)
     return scored, errors
 
 

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventory &amp; Build Planner | PC Deal Desk</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/static/fv.png">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-top">
+      <a class="title" href="/">
+        <span class="brand-badge" aria-hidden="true">
+          <svg class="mark" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 3h7.2l6.8 6.8-7.2 7.2L3 10.2z" stroke-linejoin="round"/>
+            <circle cx="7" cy="7" r="1.3" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        PC Deal Desk
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          Deal desk
+        </a>
+        <a href="/scanner">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 17 7"/><circle cx="12" cy="12" r="2"/></svg>
+          Scanner
+        </a>
+        <a href="/evaluate">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><path d="m16 16 2 2 4-4"/></svg>
+          Evaluator
+        </a>
+        <a href="/inventory" aria-current="page">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+          Inventory
+        </a>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light">
+          <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.99 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.78 9.79z"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page inv-page">
+    <section class="hero">
+      <div class="hero-top-row">
+        <div class="hero-text">
+          <span class="saas-pill"><span class="pill-dot" aria-hidden="true"></span>Personal shelf &amp; local-flip build planner</span>
+          <h1>Inventory &amp; <span class="n">build planner</span></h1>
+          <p class="hero-sub">Track parts you already own, generate complete local-flip PC builds around them, and match live eBay listings that fill your missing slots.</p>
+        </div>
+        <div class="hero-meta-col">
+          <button type="button" id="match-scan">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12 17 7"/></svg>
+            Match against eBay scan
+          </button>
+          <p id="inv-status" class="eyebrow"></p>
+        </div>
+      </div>
+      <div class="kpi-strip" aria-label="Inventory metrics">
+        <div class="kpi-card">
+          <span class="kpi-label">Parts on shelf</span>
+          <strong class="kpi-value" id="inv-units">0</strong>
+        </div>
+        <div class="kpi-card is-accent">
+          <span class="kpi-label">RAM pool</span>
+          <strong class="kpi-value" id="inv-ram">0 GB</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Cost basis</span>
+          <strong class="kpi-value" id="inv-cost">$0.00</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Suggested builds</span>
+          <strong class="kpi-value" id="inv-builds-count">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="inv-grid">
+      <section class="panel inv-panel">
+        <div class="panel-head">
+          <h2>Add a part to inventory</h2>
+          <span class="eyebrow">Auto-detects DDR4/DDR5 &amp; socket</span>
+        </div>
+        <form id="inv-form" class="inv-form">
+          <div class="inv-row two">
+            <label>Category
+              <select id="inv-category">
+                <option value="ram">RAM</option>
+                <option value="cpu">CPU</option>
+                <option value="mobo">Motherboard</option>
+                <option value="gpu">GPU</option>
+                <option value="storage">Storage</option>
+                <option value="psu">PSU</option>
+                <option value="case">Case</option>
+                <option value="cooler">Cooler</option>
+              </select>
+            </label>
+            <label>Quantity (sticks / units)
+              <input id="inv-qty" type="number" min="1" max="999" value="1" required>
+            </label>
+          </div>
+          <label>Part name / model
+            <input id="inv-name" type="text" placeholder="e.g. DDR4 3200 16GB Stick, Ryzen 5 5600, RTX 3060 12GB" required>
+          </label>
+          <div class="inv-row three">
+            <label>Unit cost paid ($)
+              <input id="inv-unit-cost" type="number" min="0" step="0.01" value="0">
+            </label>
+            <label>Capacity per stick (GB)
+              <input id="inv-cap" type="number" min="1" placeholder="Optional">
+            </label>
+            <label>Platform / RAM type
+              <input id="inv-platform" type="text" placeholder="Auto (AM4, DDR4...)">
+            </label>
+          </div>
+          <label>Notes
+            <input id="inv-notes" type="text" placeholder="Optional condition, brand, or kit notes">
+          </label>
+          <div class="inv-actions">
+            <button type="submit" class="inv-primary">Add to inventory</button>
+            <p id="inv-error" class="error"></p>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel inv-panel">
+        <div class="panel-head">
+          <h2>Your shelf</h2>
+          <span class="eyebrow" id="inv-shelf-meta">0 items</span>
+        </div>
+        <div id="inv-list" class="inv-list"></div>
+      </section>
+    </div>
+
+    <section class="panel inv-panel">
+      <div class="panel-head">
+        <h2>Suggested local-flip PC builds</h2>
+        <span class="eyebrow">Built around what you already own</span>
+      </div>
+      <div id="builds-list" class="builds-grid"></div>
+    </section>
+
+    <section class="panel inv-panel">
+      <div class="panel-head">
+        <h2>Recommended eBay purchases for your shelf</h2>
+        <span class="eyebrow" id="purchases-meta">Click "Match against eBay scan" to cross-reference live deals</span>
+      </div>
+      <div id="purchases-list" class="purchases-grid"></div>
+    </section>
+  </main>
+
+  <footer>Inventory is stored locally in data/inventory.json. Active BIN pricing uses a strict 15% discount below clean used Buy-It-Now floors.</footer>
+  <script src="/static/inventory.js"></script>
+</body>
+</html>

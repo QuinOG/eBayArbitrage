@@ -26,7 +26,8 @@ SEARCHES = [
     {"name": "CPU", "category_id": "164",
      "parts": ["cpu"], "required": ["cpu"]},
     {"name": "Combo", "category_id": "131511",
-     "parts": ["cpu", "mobo", "ram", "gpu"], "required": ["cpu", "mobo"], "details": True},
+     "parts": ["cpu", "mobo", "ram", "gpu"], "required": ["cpu", "mobo"], "details": True,
+     "age_hours": 30 * 24, "paginate": True},
     {"name": "Desktop", "category_id": "179",
      "parts": ["cpu", "mobo", "ram", "gpu"], "required": ["cpu", "mobo", "ram"], "details": True},
     {"name": "GPU", "category_id": "27386",
@@ -34,7 +35,25 @@ SEARCHES = [
 ]
 
 LISTINGS_PER_SEARCH = 50       # newest N listings per search (Browse API max is 200)
+COMBO_PAGE_SIZE = 200          # page through the entire 30-day combo search
 MAX_LISTING_AGE_HOURS = 4      # ignore listings older than this
 ITEM_LOCATION_COUNTRY = "US"   # only listings shipping from this country
 BUYER_ZIP = "32607"            # your ZIP code, so eBay returns real shipping costs ("" to turn off)
 SCAN_CACHE_SECONDS = 90        # reuse a scan this long; the Refresh button skips it
+
+# Preserve the historical data, but withhold disputed values from buying decisions.
+PRICE_REVIEWS = {
+    ("gpu", "RTX 4090"): "RTX 4090 reference withheld: the legacy $3,062.19 median is unverified for current resale. "
+                         "Enter a verified resale estimate in the deal desk.",
+}
+
+# --- Strict Active Buy-It-Now (BIN) Pricing Algorithm ---
+# Uses the official eBay Browse API to fetch active used Buy-It-Now listings,
+# filters out junk/combos/mismatches, trims the bottom outlier, and applies a
+# conservative discount so scanner estimates stay safe and strict.
+ACTIVE_BIN_ENABLED = True
+ACTIVE_BIN_DISCOUNT = 0.15       # 15% discount below the clean active BIN floor
+ACTIVE_BIN_MIN_COMPS = 3         # require at least 3 clean active BIN comps
+ACTIVE_BIN_TOP_N = 6             # use the lowest N clean BIN listings for the floor
+ACTIVE_BIN_TTL_DAYS = 7          # cache each model's BIN estimate for 7 days
+ACTIVE_BIN_MAX_LIVE_PER_SCAN = 25  # cap live Browse API lookups per scan run
