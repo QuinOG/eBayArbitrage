@@ -759,8 +759,61 @@ def score_listing(listing, search):
     return with_totals(listing, search, parts, missing, extras, flags, risky)
 
 
+_DEAD_PLATFORM_RE = re.compile(
+    r"\b(?:i[3579]-[1-7]\d{3}[a-z]?|pentium|celeron|core\s*2|xeon|epyc|threadripper|"
+    r"h110|b150|h170|z170|b250|h270|z270|x99|x79|x299|x399|trx40|"
+    r"optiplex|elitedesk|prodesk|thinkcentre|alienware|aurora|m32cd|supermicro)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_flip_ready(listing, parts, flags):
+    """True when a listing is a clean, high-liquidity local PC flip candidate."""
+    title = listing.get("title") or ""
+    flags_low = " ".join(flags or []).lower()
+    if any(bad in flags_low for bad in ("damaged", "not working", "for parts", "untested", "as-is", "prebuilt pc")):
+        return False, "Defect, untested, or OEM prebuilt flag"
+    if _DEAD_PLATFORM_RE.search(title):
+        return False, "Older, server, or OEM platform (low local flip demand)"
+    for p in parts:
+        if _DEAD_PLATFORM_RE.search(p.get("model") or ""):
+            return False, f"Low local flip demand ({p.get('model')})"
+    return True, ""
+
+
+def apply_mobo_build_cap(parts, flags, force=False):
+    """
+    Cap inflated replacement-scarcity motherboard values for local PC builds.
+    In a combo with a CPU, a board's build value is capped at:
+      min(MOBO_MAX_BUILD_VALUE, max(MOBO_MIN_WORKING_FLOOR, cpu_value * MOBO_CPU_RATIO_CAP))
+    Outside a combo, it is still capped at MOBO_MAX_BUILD_VALUE.
+    """
+    import prices
+    if not force and (not config.MOBO_BUILD_CAP_ENABLED or len(prices.PRICES) < 100):
+        return False
+    mobo = next((p for p in parts if p.get("part") == "mobo" and p.get("value", 0) > 0), None)
+    if not mobo:
+        return False
+    cpu = next((p for p in parts if p.get("part") == "cpu" and p.get("value", 0) > 0), None)
+    cap = config.MOBO_MAX_BUILD_VALUE
+    reason = f"local-build ceiling ${config.MOBO_MAX_BUILD_VALUE:.0f}"
+    if cpu:
+        ratio_cap = round(max(config.MOBO_MIN_WORKING_FLOOR, cpu["value"] * config.MOBO_CPU_RATIO_CAP), 2)
+        if ratio_cap < cap:
+            cap = ratio_cap
+            reason = f"{config.MOBO_CPU_RATIO_CAP:.2f}x paired CPU (${cpu['value']:.2f})"
+    if mobo["value"] > cap:
+        raw = mobo["value"]
+        mobo["raw_value"] = raw
+        mobo["value"] = round(cap, 2)
+        flags.append(f"Motherboard build value capped at ${cap:.2f} (eBay market ${raw:.2f}; {reason}).")
+        return True
+    return False
+
+
 def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     """Adds the tax, parts value and profit to a scored listing. risky: a flag means the profit is a guess."""
+    apply_mobo_build_cap(parts, flags)
     shipping = listing.get("shipping")
     shipping_unknown = shipping is None or bool(listing.get("shipping_unknown"))
     if shipping_unknown:
@@ -774,6 +827,7 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     cost = round(price + shipping + tax, 2)
     parts_value = round(sum(p["value"] for p in parts), 2)
     profit = round(parts_value - cost, 2)
+    flip_ready, flip_note = classify_flip_ready(listing, parts, flags)
 
     # Low when any price is thin, a required part is missing, or a flag means the profit is a guess.
     low = not parts or bool(missing) or risky or any(p["confidence"] != "high" for p in parts)
@@ -790,6 +844,8 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
         "profit": profit,
         "is_deal": profit >= config.MIN_PROFIT,
         "confidence": "low" if low else "high",
+        "flip_ready": flip_ready,
+        "flip_note": flip_note,
         "flags": flags,
     }
 
@@ -913,6 +969,7 @@ def scan_all(reports=None, previous_listings=None):
                             p["priced_as"] = new_price["priced_as"]
                             updated = True
                     if updated:
+                        apply_mobo_build_cap(item["parts"], item["flags"])
                         parts_value = round(sum(p["value"] for p in item["parts"]), 2)
                         total_cost = item["price"] + item["shipping"] + item["tax"]
                         item["parts_value"] = parts_value

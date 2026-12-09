@@ -56,6 +56,8 @@
         </fieldset>
         <fieldset>
           <label><input type="checkbox" id="hide_low">Hide low confidence</label>
+          <label><input type="checkbox" id="flip_only">Flip-ready only</label>
+          <label><input type="checkbox" id="show_dismissed">Show dismissed</label>
         </fieldset>
       </div>
       <div class="sort-container">
@@ -95,10 +97,14 @@
           <p id="hero-sub" class="hero-sub"></p>
         </div>
         <div class="hero-meta-col">
-          <button type="button" id="refresh">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-            Refresh
-          </button>
+          <div class="hero-actions-row">
+            <button type="button" id="load-auctions" class="btn-secondary">Ending auctions</button>
+            <button type="button" id="send-alerts" class="btn-secondary">Check alerts</button>
+            <button type="button" id="refresh">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              Refresh
+            </button>
+          </div>
           <p id="summary" class="eyebrow"></p>
         </div>
       </div>

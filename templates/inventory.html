@@ -156,6 +156,46 @@
       </div>
       <div id="purchases-list" class="purchases-grid"></div>
     </section>
+
+    <section class="panel inv-panel">
+      <div class="panel-head">
+        <h2>Build &amp; local flip ledger</h2>
+        <span class="eyebrow" id="ledger-meta">0 flips · $0.00 realized profit</span>
+      </div>
+      <form id="ledger-form" class="inv-form">
+        <div class="inv-row three">
+          <label>Build name
+            <input id="bld-name" type="text" placeholder="e.g. Ryzen 5 5600 + RTX 3060 32GB" required>
+          </label>
+          <label>Status
+            <select id="bld-status">
+              <option value="building">Building</option>
+              <option value="listed">Listed locally</option>
+              <option value="sold">Sold</option>
+            </select>
+          </label>
+          <label>Parts summary
+            <input id="bld-parts" type="text" placeholder="e.g. 2x16GB DDR4, B550, 1TB NVMe">
+          </label>
+        </div>
+        <div class="inv-row three">
+          <label>Parts cost ($)
+            <input id="bld-parts-cost" type="number" min="0" step="0.01" value="0">
+          </label>
+          <label>Case / PSU / SSD / misc ($)
+            <input id="bld-extra-cost" type="number" min="0" step="0.01" value="0">
+          </label>
+          <label>Local cash sale price ($)
+            <input id="bld-sale-price" type="number" min="0" step="0.01" value="0">
+          </label>
+        </div>
+        <div class="inv-actions">
+          <button type="submit" class="inv-primary">Log build</button>
+          <p id="ledger-error" class="error"></p>
+        </div>
+      </form>
+      <div id="ledger-list" class="inv-list"></div>
+    </section>
   </main>
 
   <footer>Inventory is stored locally in data/inventory.json. Active BIN pricing uses a strict 15% discount below clean used Buy-It-Now floors.</footer>

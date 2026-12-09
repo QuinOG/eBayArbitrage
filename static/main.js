@@ -12,10 +12,13 @@ document.addEventListener("DOMContentLoaded", async function () {
   const errorsBox = $("errors");
   const searchFilters = $("search-filters");
   const hideLow = $("hide_low");
+  const flipOnly = $("flip_only");
+  const showDismissed = $("show_dismissed");
   const minProfitSelect = $("min_profit");
   const sortSelect = $("sort_by");
 
   let listings = [];
+  let triageState = { dismissed: {}, bought: {} };
   let configMin = 20;
   let pool = [];          // listings in the chart: checked searches, after "hide low confidence"
   let scannedAt = new Date();
@@ -103,9 +106,30 @@ document.addEventListener("DOMContentLoaded", async function () {
           ${line("Margin", margin, "margin")}
         </ul>
         ${flags}
-        <button type="button" class="open-desk" data-key="${d._key}">Review in deal desk</button>
+        <div class="card-actions">
+          <button type="button" class="open-desk" data-key="${d._key}">Review in deal desk</button>
+          <div class="card-triage-row">
+            <button type="button" class="card-triage-btn bought-btn" data-key="${d._key}" title="Move parts into /inventory">Bought</button>
+            <button type="button" class="card-triage-btn dismiss-btn" data-key="${d._key}">${isListingHidden(d) ? "Restore" : "Dismiss"}</button>
+          </div>
+        </div>
       </article>`;
     return wrap;
+  }
+
+  function listingKeyId(d) {
+    return String(d.item_id || d.listing_url || d.title || "");
+  }
+
+  function isListingHidden(d) {
+    const iid = listingKeyId(d);
+    if (!iid) return false;
+    if (triageState.bought && triageState.bought[iid]) return true;
+    const dis = triageState.dismissed && triageState.dismissed[iid];
+    if (!dis) return false;
+    const prevPrice = Number(dis.price || 0);
+    if (prevPrice > 0 && Number(d.price || 0) < prevPrice - 0.01) return false;
+    return true;
   }
 
   // ------------------------------------------------------------------
@@ -257,20 +281,68 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (card) chart.querySelector(`.pt[data-key="${card.dataset.key}"]`)?.classList.add("on");
   });
   container.addEventListener("mouseleave", () => chart.querySelectorAll(".pt.on").forEach(p => p.classList.remove("on")));
-  container.addEventListener("click", e => {
+  container.addEventListener("click", async e => {
     const button = e.target.closest(".open-desk");
-    if (!button) return;
-    try {
-      sessionStorage.setItem("pc-deal-desk-import", JSON.stringify(byKey(button.dataset.key)));
-      location.href = "/";
-    } catch (error) { alert("Browser storage is blocked. Open the deal desk and paste the listing text instead."); }
+    if (button) {
+      try {
+        sessionStorage.setItem("pc-deal-desk-import", JSON.stringify(byKey(button.dataset.key)));
+        location.href = "/";
+      } catch (error) { alert("Browser storage is blocked. Open the deal desk and paste the listing text instead."); }
+      return;
+    }
+    const dismissBtn = e.target.closest(".dismiss-btn");
+    if (dismissBtn) {
+      const d = byKey(dismissBtn.dataset.key);
+      if (!d) return;
+      const action = isListingHidden(d) ? "restore" : "dismiss";
+      const res = await fetch("/api/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, item_id: listingKeyId(d), price: d.price, title: d.title }),
+      });
+      if (res.ok) {
+        triageState = await res.json();
+        render();
+      }
+      return;
+    }
+    const boughtBtn = e.target.closest(".bought-btn");
+    if (boughtBtn) {
+      const d = byKey(boughtBtn.dataset.key);
+      if (!d) return;
+      boughtBtn.disabled = true;
+      const res = await fetch("/api/triage/bought", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_id: listingKeyId(d),
+          title: d.title,
+          price: d.price,
+          landed_cost: allIn(d),
+          parts: d.parts || [],
+        }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        triageState = out.triage;
+        summary.textContent = `Moved ${(out.added_inventory_ids || []).length} part(s) from "${d.title.slice(0, 48)}" into Inventory.`;
+        render();
+      } else {
+        boughtBtn.disabled = false;
+      }
+    }
   });
 
   // ------------------------------------------------------------------
   function render() {
     const min = minimumProfit();
     const checked = Array.from(searchFilters.querySelectorAll("input:checked")).map(cb => cb.value);
-    pool = listings.filter(d => checked.includes(d.search) && !(hideLow.checked && d.confidence === "low"));
+    pool = listings.filter(d =>
+      checked.includes(d.search)
+      && !(hideLow.checked && d.confidence === "low")
+      && !(flipOnly && flipOnly.checked && d.flip_ready === false)
+      && (showDismissed && showDismissed.checked ? true : !isListingHidden(d))
+    );
     let shown = pool.filter(d => d.profit >= min);
 
     const sort = sortSelect.value;
@@ -357,6 +429,10 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   try {
+    try {
+      const triRes = await fetch("/api/triage");
+      if (triRes.ok) triageState = await triRes.json();
+    } catch { /* ignore triage load error */ }
     const forceRefresh = location.search.includes("refresh=1");
     // Load cached listings immediately when available so navigating to Scanner is instant.
     const response = await fetch(forceRefresh ? "/api/deals?refresh=1" : "/api/deals?cached=1");
@@ -372,9 +448,59 @@ document.addEventListener("DOMContentLoaded", async function () {
     loadingScreen.innerHTML = '<p class="error">Couldn\'t load deals. Check the terminal running app.py.</p>';
   }
 
-  [hideLow, minProfitSelect, sortSelect].forEach(el => el.addEventListener("change", render));
+  [hideLow, flipOnly, showDismissed, minProfitSelect, sortSelect].filter(Boolean).forEach(el => el.addEventListener("change", render));
   searchFilters.addEventListener("change", render);
   $("refresh").addEventListener("click", () => { refreshInBackground(true); });
+
+  if ($("send-alerts")) {
+    $("send-alerts").addEventListener("click", async () => {
+      const btn = $("send-alerts");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/alerts/check", { method: "POST" });
+        const out = await res.json();
+        const via = (out.channels || []).join(" + ") || "configured channel";
+        summary.textContent = out.configured
+          ? `Alerts (${via}): sent ${out.sent} of ${out.candidates} new flip-ready candidate(s).`
+          : `Found ${out.candidates} alert candidate(s). Set ALERT_EMAIL_USER and ALERT_EMAIL_APP_PASSWORD in .env to email alerts.`;
+      } catch {
+        summary.textContent = "Alert check failed.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  if ($("load-auctions")) {
+    $("load-auctions").addEventListener("click", async () => {
+      const btn = $("load-auctions");
+      btn.disabled = true;
+      summary.textContent = "Checking ending-soon flip auctions...";
+      try {
+        const res = await fetch("/api/auctions");
+        const out = await res.json();
+        const auc = (out.listings || []).map((d, i) => ({ ...d, _key: listings.length + i }));
+        if (auc.length) {
+          listings = [...auc, ...listings];
+          const existingSearches = new Set([...searchFilters.querySelectorAll("input")].map(i => i.value));
+          for (const d of auc) {
+            if (!existingSearches.has(d.search)) {
+              existingSearches.add(d.search);
+              searchFilters.insertAdjacentHTML("beforeend", `<label><input type="checkbox" value="${esc(d.search)}" checked>${esc(d.search)}</label>`);
+            }
+          }
+          render();
+          summary.textContent = `Loaded ${auc.length} ending-soon auction(s) (next ${out.window_minutes || 90} min).`;
+        } else {
+          summary.textContent = "No ending-soon watchlist auctions found right now.";
+        }
+      } catch {
+        summary.textContent = "Could not load ending-soon auctions.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
 
   // Redraw the chart at the new width.
   let resizeTimer;

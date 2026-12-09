@@ -57,3 +57,26 @@ ACTIVE_BIN_MIN_COMPS = 3         # require at least 3 clean active BIN comps
 ACTIVE_BIN_TOP_N = 6             # use the lowest N clean BIN listings for the floor
 ACTIVE_BIN_TTL_DAYS = 7          # cache each model's BIN estimate for 7 days
 ACTIVE_BIN_MAX_LIVE_PER_SCAN = 25  # cap live Browse API lookups per scan run
+
+# --- Local-Build Motherboard Value Cap ---
+# Old/rare motherboards (X99, Z370, H310I, etc.) often sell high on eBay due to
+# replacement scarcity, not PC-build performance. Local PC buyers pay for the CPU/GPU,
+# not a $200 vintage board paired with a $23 CPU.
+MOBO_BUILD_CAP_ENABLED = True
+MOBO_MAX_BUILD_VALUE = 110.00      # max value any motherboard contributes to a local PC build
+MOBO_CPU_RATIO_CAP = 2.0           # in combos, cap board value at 2.0x the paired CPU's value
+MOBO_MIN_WORKING_FLOOR = 50.00     # minimum floor for a working board when CPU is cheap
+
+# --- Background Alerts & Local-Flip Auction Watchlist ---
+ALERT_POLL_MINUTES = 10            # how often background polling runs when enabled
+ALERT_MIN_PROFIT = 25.00           # minimum strict spread to trigger a Discord alert
+ALERT_MAX_PER_RUN = 10             # cap Discord pings per poll cycle
+AUCTION_WINDOW_MINUTES = 90        # ending-soon auction window
+FLIP_AUCTION_WATCHLIST = [
+    {"name": "Auction GPU", "category_id": "27386",
+     "keywords": "(rtx 3060,rtx 3060 ti,rtx 3070,rtx 4060,rx 6600,rx 6700 xt)",
+     "parts": ["gpu"], "required": ["gpu"]},
+    {"name": "Auction Combo", "category_id": "131511",
+     "keywords": "(ryzen 5,ryzen 7,i5-12400,i5-12600k,b450,b550,b660)",
+     "parts": ["cpu", "mobo", "ram"], "required": ["cpu", "mobo"]},
+]

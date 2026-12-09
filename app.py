@@ -10,8 +10,10 @@ from flask import Flask, jsonify, render_template, request
 load_dotenv()  # reads .env into environment variables before anything uses them
 
 import active_bin
+import alerts
 import config
 import inventory
+import triage
 from deal_desk import analyze, listing_url
 from ebay_api import get_item
 from scanner import MANUAL_SEARCH, PART_NAMES, price_text, scan_all, score_listing
@@ -32,6 +34,17 @@ def _disk_cache_enabled():
     return "api.ebay.com" in ebay_api.BROWSE_URL
 
 
+def _cache_signature():
+    """Invalidate disk scan cache automatically whenever pricing/cap rules change."""
+    return {
+        "mobo_cap": config.MOBO_BUILD_CAP_ENABLED,
+        "mobo_max": config.MOBO_MAX_BUILD_VALUE,
+        "mobo_ratio": config.MOBO_CPU_RATIO_CAP,
+        "mobo_floor": config.MOBO_MIN_WORKING_FLOOR,
+        "bin_discount": config.ACTIVE_BIN_DISCOUNT,
+    }
+
+
 def _load_disk_scan_cache():
     if not _disk_cache_enabled() or not os.path.exists(SCAN_CACHE_FILE):
         return None
@@ -39,6 +52,8 @@ def _load_disk_scan_cache():
         with open(SCAN_CACHE_FILE, encoding="utf-8") as f:
             raw = json.load(f)
         if not isinstance(raw, dict) or not isinstance(raw.get("listings"), list):
+            return None
+        if raw.get("sig") != _cache_signature():
             return None
         return (raw["listings"], raw.get("errors") or [], raw.get("coverage") or []), float(raw.get("at") or 0.0)
     except (OSError, ValueError, TypeError):
@@ -55,7 +70,7 @@ def _save_disk_scan_cache(result, scanned_at):
         os.makedirs(os.path.dirname(SCAN_CACHE_FILE), exist_ok=True)
         tmp = SCAN_CACHE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"at": scanned_at, "listings": listings, "errors": errors, "coverage": reports}, f)
+            json.dump({"at": scanned_at, "sig": _cache_signature(), "listings": listings, "errors": errors, "coverage": reports}, f)
         os.replace(tmp, SCAN_CACHE_FILE)
     except OSError:
         pass
@@ -368,6 +383,126 @@ def api_bin_price():
     return jsonify(res)
 
 
+@app.route("/api/triage", methods=["GET", "POST"])
+def api_triage():
+    if request.method == "GET":
+        return jsonify(triage.load_triage())
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    action = str(body.get("action") or "dismiss").strip().lower()
+    item_id = str(body.get("item_id") or "").strip()
+    if not item_id:
+        return jsonify({"error": "Missing item_id."}), 400
+    try:
+        if action == "restore":
+            state = triage.restore_listing(item_id)
+        else:
+            state = triage.dismiss_listing(item_id, price=body.get("price", 0), title=body.get("title", ""))
+        return jsonify(state)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/triage/bought", methods=["POST"])
+def api_triage_bought():
+    """Mark a scanner listing as bought and move its identified parts into /inventory."""
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    item_id = str(body.get("item_id") or "").strip()
+    if not item_id:
+        return jsonify({"error": "Missing item_id."}), 400
+    title = str(body.get("title") or "").strip()
+    total_paid = float(body.get("landed_cost") or body.get("price") or 0.0)
+    parts = body.get("parts") or []
+    total_val = sum(float(p.get("value") or 0) for p in parts)
+    added_ids = []
+    if parts:
+        for p in parts:
+            cat = p.get("part") if p.get("part") in inventory.CATEGORIES else "cpu"
+            share = (float(p.get("value") or 0) / total_val) if total_val > 0 else (1.0 / len(parts))
+            qty = max(1, int(p.get("quantity") or 1))
+            unit_cost = round((total_paid * share) / qty, 2)
+            created = inventory.add_item({
+                "category": cat,
+                "name": str(p.get("model") or title or "Purchased Part")[:180],
+                "quantity": qty,
+                "unit_cost": unit_cost,
+                "notes": f"Bought from eBay item {item_id}",
+            })
+            added_ids.append(created["id"])
+    elif title:
+        created = inventory.add_item({
+            "category": "cpu",
+            "name": title[:180],
+            "quantity": 1,
+            "unit_cost": round(total_paid, 2),
+            "notes": f"Bought from eBay item {item_id}",
+        })
+        added_ids.append(created["id"])
+    state = triage.mark_bought(item_id, price=total_paid, title=title, inventory_ids=added_ids)
+    return jsonify({"triage": state, "added_inventory_ids": added_ids})
+
+
+@app.route("/api/auctions")
+def api_auctions():
+    """Fetch ending-soon local-flip auctions for high-demand GPUs and combos."""
+    try:
+        listings = alerts.scan_ending_auctions_watchlist()
+        return jsonify({"listings": listings, "window_minutes": config.AUCTION_WINDOW_MINUTES})
+    except Exception as e:
+        return jsonify({"error": str(e), "listings": []}), 502
+
+
+@app.route("/api/alerts/check", methods=["POST"])
+def api_alerts_check():
+    res, _ = get_cached_only()
+    listings = res[0] if res else []
+    if not listings:
+        (listings, _, _), _ = cached_scan(refresh=False)
+    outcome = alerts.check_and_send_alerts(listings)
+    return jsonify(outcome)
+
+
+@app.route("/api/builds", methods=["GET", "POST"])
+def api_builds():
+    if request.method == "GET":
+        builds = inventory.load_builds()
+        return jsonify({"builds": builds, "summary": inventory.summarize_builds(builds)})
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    try:
+        created = inventory.add_build(body)
+        builds = inventory.load_builds()
+        return jsonify({"build": created, "builds": builds, "summary": inventory.summarize_builds(builds)}), 201
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/builds/<build_id>", methods=["PUT", "DELETE"])
+def api_build_item(build_id):
+    if request.method == "DELETE":
+        if not inventory.delete_build(build_id):
+            return jsonify({"error": "Build not found."}), 404
+        builds = inventory.load_builds()
+        return jsonify({"builds": builds, "summary": inventory.summarize_builds(builds)})
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    try:
+        updated = inventory.update_build(build_id, body)
+        if not updated:
+            return jsonify({"error": "Build not found."}), 404
+        builds = inventory.load_builds()
+        return jsonify({"build": updated, "builds": builds, "summary": inventory.summarize_builds(builds)})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
 if __name__ == "__main__":
+    if os.getenv("ENABLE_BACKGROUND_POLLER") == "1":
+        alerts.start_background_poller(cached_scan)
     # FLASK_DEBUG=1 turns on auto-reload and the in-browser debugger. Keep it off on shared networks.
     app.run(debug=os.getenv("FLASK_DEBUG") == "1")

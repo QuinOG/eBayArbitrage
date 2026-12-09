@@ -129,7 +129,98 @@
     const recRes = await fetch("/api/inventory/recommendations" + (runScan ? "?scan=1" : ""));
     const rec = await recRes.json();
     renderPurchases(rec.purchases || [], rec.scan_loaded);
+
+    const bldRes = await fetch("/api/builds");
+    if (bldRes.ok) {
+      const bld = await bldRes.json();
+      renderLedger(bld.builds || [], bld.summary || {});
+    }
   }
+
+  function renderLedger(builds, summary) {
+    $("ledger-meta").textContent = `${summary.sold_count || 0} sold of ${summary.total_builds || 0} builds · ${money(summary.realized_profit || 0)} realized profit`;
+    const el = $("ledger-list");
+    if (!builds.length) {
+      el.innerHTML = `<p class="empty">No builds logged yet. Record your assembled PCs and local cash sales above to track real profit.</p>`;
+      return;
+    }
+    el.innerHTML = builds.map(b => `
+      <article class="inv-item" data-build-id="${esc(b.id)}">
+        <div class="inv-item-main">
+          <div class="inv-item-head">
+            <strong>${esc(b.name)}</strong>
+            <span class="inv-tag ${b.status === "sold" ? "accent" : ""}">${esc(b.status)}</span>
+          </div>
+          ${b.parts_summary ? `<p class="inv-notes">${esc(b.parts_summary)}</p>` : ""}
+          <div class="inv-badges">
+            <span class="inv-tag">Cost: ${money(b.total_cost)}</span>
+            ${b.sale_price > 0 ? `<span class="inv-tag">Sale: ${money(b.sale_price)}</span>` : ""}
+            ${b.net_profit !== null && b.net_profit !== undefined ? `<span class="inv-tag ${b.net_profit >= 0 ? "accent" : ""}">Net: ${money(b.net_profit)}</span>` : ""}
+          </div>
+        </div>
+        <div class="inv-item-side">
+          <div class="inv-item-controls">
+            ${b.status !== "sold" ? `<button type="button" class="inv-mini" data-mark-sold="1" title="Mark sold">$</button>` : ""}
+            <button type="button" class="inv-mini danger" data-del-build="1" aria-label="Delete build">×</button>
+          </div>
+        </div>
+      </article>`).join("");
+  }
+
+  $("ledger-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    $("ledger-error").textContent = "";
+    const res = await fetch("/api/builds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: $("bld-name").value.trim(),
+        status: $("bld-status").value,
+        parts_summary: $("bld-parts").value.trim(),
+        parts_cost: Number($("bld-parts-cost").value || 0),
+        extra_cost: Number($("bld-extra-cost").value || 0),
+        sale_price: Number($("bld-sale-price").value || 0),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      $("ledger-error").textContent = data.error || "Could not log build.";
+      return;
+    }
+    $("ledger-form").reset();
+    renderLedger(data.builds, data.summary);
+  });
+
+  $("ledger-list").addEventListener("click", async e => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const card = btn.closest("[data-build-id]");
+    if (!card) return;
+    const id = card.dataset.buildId;
+    if (btn.dataset.delBuild) {
+      const res = await fetch(`/api/builds/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (res.ok) {
+        const data = await res.json();
+        renderLedger(data.builds, data.summary);
+      }
+      return;
+    }
+    if (btn.dataset.markSold) {
+      const priceStr = prompt("Enter local cash sale price (USD):");
+      if (priceStr === null) return;
+      const sale = Number(priceStr);
+      if (!Number.isFinite(sale) || sale <= 0) return;
+      const res = await fetch(`/api/builds/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "sold", sale_price: sale }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderLedger(data.builds, data.summary);
+      }
+    }
+  });
 
   $("inv-form").addEventListener("submit", async e => {
     e.preventDefault();

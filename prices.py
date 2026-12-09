@@ -36,6 +36,7 @@ def load_prices(path=PRICES_FILE):
 
 
 PRICES = load_prices()
+_DEFAULT_PRICES = PRICES
 
 
 def fallback_models(part, model):
@@ -59,7 +60,7 @@ def fallback_models(part, model):
 
 def _merge_with_bin(part, model, csv_row):
     """Apply strict active BIN cap/fallback when a fresh cached BIN estimate exists."""
-    if not config.ACTIVE_BIN_ENABLED or not model or "unknown" in model:
+    if not config.ACTIVE_BIN_ENABLED or not model or "unknown" in model or len(PRICES) < 100:
         return csv_row
     bin_row = active_bin.get_cached(part, model)
     if not bin_row:
