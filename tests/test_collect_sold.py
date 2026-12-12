@@ -24,8 +24,10 @@ class BuildPricesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
+        import market_comps
         for p in [mock.patch.object(sold_parser, "DATA_DIR", self.dir),
                   mock.patch.object(collect_sold, "RAW_DIR", os.path.join(self.dir, "raw")),
+                  mock.patch.object(market_comps, "COMPS_FILE", os.path.join(self.dir, "sold_comps.csv")),
                   mock.patch("sys.stdout", new_callable=io.StringIO)]:
             p.start()
             self.addCleanup(p.stop)

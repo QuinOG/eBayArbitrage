@@ -130,6 +130,14 @@ class SnapshotTest(unittest.TestCase):
         self.assertTrue(s["credible"], s["reasons"])
         self.assertEqual(s["market_cents"], 21000)
 
+    def test_center_floor_uses_middle_3_at_15_and_middle_5_at_25(self):
+        # n=15: sorted middle 3 are indices 6, 7, 8 -> (19000 + 20000 + 22000) // 3 = 20333
+        vals15 = [10000] * 6 + [19000, 20000, 22000] + [30000] * 6
+        self.assertEqual(market_comps._center_floor(vals15), 20333)
+        # n=25: sorted middle 5 are indices 10..14 -> (18000+19000+20000+21000+23000) // 5 = 20200
+        vals25 = [10000] * 10 + [18000, 19000, 20000, 21000, 23000] + [30000] * 10
+        self.assertEqual(market_comps._center_floor(vals25), 20200)
+
 
 class CentsTest(unittest.TestCase):
     def test_to_cents(self):
@@ -140,6 +148,28 @@ class CentsTest(unittest.TestCase):
 
     def test_parse_date(self):
         self.assertEqual(market_comps.parse_date("2026-12-10T23:00:00-05:00"), date(2026, 12, 11))
+
+
+class ActiveBinSnapshotTest(unittest.TestCase):
+    def test_active_bin_fallback_and_sold_cap(self):
+        from unittest import mock
+        import active_bin
+        import config
+        rec = {"value": 210.0, "raw_floor": 247.06, "sales": 6, "confidence": "high",
+               "fetched_at": (NOW - timedelta(hours=2)).timestamp()}
+        with mock.patch.object(config, "ACTIVE_BIN_ENABLED", True), \
+             mock.patch.object(active_bin, "get_cached", return_value=rec):
+            snap = market_comps.active_bin_snapshot("gpu", "RTX 3060 12GB", now=NOW)
+            self.assertTrue(snap["credible"])
+            self.assertEqual(snap["source"], "active_bin")
+            self.assertEqual(snap["market_cents"], 21000)
+            self.assertEqual(snap["sample_count"], 6)
+            capped = market_comps.active_bin_snapshot(
+                "gpu", "RTX 3060 12GB", now=NOW,
+                sold_fallback={"sample_count": 4, "market_cents": 19500},
+            )
+            self.assertEqual(capped["market_cents"], 19500)
+            self.assertIsNone(market_comps.active_bin_snapshot("gpu", "RTX 4090", now=NOW))
 
 
 if __name__ == "__main__":

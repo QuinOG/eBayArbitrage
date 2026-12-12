@@ -44,13 +44,25 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 RAW_DIR = os.path.join(DATA_DIR, "raw")
 
 # Category IDs: CPUs/Processors, Motherboards, Memory (RAM), Graphics/Video Cards.
-# The keywords are eBay OR searches, so every listing found has a word the
-# sold_parser.py extractors need (a CPU family, a board brand, a DDR type, a GPU line).
+# Keywords target modern gaming desktop hardware matching config.GAMING_MIN_SPEC so you do not
+# waste pages copying Core i3-3000, Xeon, Radeon R5 2GB, DDR3, or laptop/server listings.
 PARTS = {
-    "cpu": {"category_id": "164", "keywords": "(intel,amd,ryzen,xeon,core)"},
-    "mobo": {"category_id": "1244", "keywords": "(asus,msi,gigabyte,asrock,evga,biostar,nzxt)"},
-    "ram": {"category_id": "170083", "keywords": "(ddr3,ddr4,ddr5)"},
-    "gpu": {"category_id": "27386", "keywords": "(rtx,gtx,radeon,rx,geforce,quadro,arc)"},
+    "cpu": {
+        "category_id": "164",
+        "keywords": "(ryzen 5,ryzen 7,ryzen 9,i5,i7,i9,i3-12100,i3-13100,i3-14100,core ultra) -xeon -pentium -celeron -laptop",
+    },
+    "mobo": {
+        "category_id": "1244",
+        "keywords": "(b450,b550,x570,b650,x670,b850,x870,b460,b560,b660,b760,z390,z490,z590,z690,z790,z890) -laptop -server",
+    },
+    "ram": {
+        "category_id": "170083",
+        "keywords": "(ddr4,ddr5) -ecc -rdimm -sodimm -laptop",
+    },
+    "gpu": {
+        "category_id": "27386",
+        "keywords": "(rtx,rx,arc,gtx 1070,gtx 1080,gtx 1660) -laptop -mxm -quadro",
+    },
 }
 
 
@@ -169,7 +181,7 @@ def collect_part(clip, part, days, start_page, max_pages):
     print(f"  {part.upper()}: {total} sales collected this run.")
 
 
-def build_prices(parts):
+def build_prices(parts, *, min_spec=True):
     """Run sold_parser.py on every saved page, then merge the tables into prices.csv."""
     prices = sold_parser.data_path("prices.csv")
     if os.path.exists(prices):
@@ -190,9 +202,15 @@ def build_prices(parts):
                 if os.path.exists(sold_parser.data_path(table)):
                     os.remove(sold_parser.data_path(table))
             continue
-        sold_parser.main(files, part)
+        sold_parser.main(files, part, min_spec=min_spec)
     print()
     sold_parser.combine()
+    import market_comps
+    for part in parts:
+        clean_path = sold_parser.data_path(f"{part}_sales_clean.csv")
+        if os.path.exists(clean_path):
+            rep = market_comps.import_sales_clean(part, clean_path)
+            print(f"  Imported {rep['added']} dated {part} comps into data/sold_comps.csv ({rep['duplicates']} already on file)")
 
 
 def main():
@@ -202,6 +220,7 @@ def main():
     ap.add_argument("--start-page", type=int, default=1, help="first page number (default 1)")
     ap.add_argument("--max-pages", type=int, default=40, help="most pages per part (default 40)")
     ap.add_argument("--build-only", action="store_true", help="skip collecting, just rebuild prices.csv")
+    ap.add_argument("--all-specs", action="store_true", help="include parts below config.GAMING_MIN_SPEC")
     args = ap.parse_args()
     parts = args.parts or list(PARTS)
     unknown = [p for p in parts if p not in PARTS]
@@ -215,7 +234,7 @@ def main():
             collect_part(clip, part, args.days, args.start_page, args.max_pages)
 
     # prices.csv is rebuilt from all four parts, so a run for one part keeps the others' rows.
-    build_prices(list(PARTS))
+    build_prices(list(PARTS), min_spec=not args.all_specs)
 
 
 if __name__ == "__main__":

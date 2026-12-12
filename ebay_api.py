@@ -120,6 +120,19 @@ def budget_exhausted(reserve=0):
     usage = get_api_usage()
     return usage["calls"] >= max(0, usage["daily_limit"] - reserve)
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+_ORIG_REQUEST = requests.request
+_THREAD_LOCAL = threading.local()
+
+
+def _http_request(method, url, **kwargs):
+    """Reuse per-thread HTTP keep-alive connections unless requests.request is mocked in tests."""
+    if requests.request is not _ORIG_REQUEST:
+        return requests.request(method, url, **kwargs)
+    session = getattr(_THREAD_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        _THREAD_LOCAL.session = session
+    return session.request(method, url, **kwargs)
 
 
 def request_with_retry(method, url, max_attempts=3, delay=3, **kwargs):
@@ -131,7 +144,7 @@ def request_with_retry(method, url, max_attempts=3, delay=3, **kwargs):
         if is_browse:
             record_api_call()
         try:
-            response = requests.request(method, url, timeout=20, **kwargs)
+            response = _http_request(method, url, timeout=20, **kwargs)
         except requests.RequestException as e:
             reason = str(e)
         else:

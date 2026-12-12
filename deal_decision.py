@@ -278,7 +278,9 @@ def _type_reasons(listing, search):
         reasons.append("accessory")
     if "Bundle in the" in flags or scanner.BUNDLE.search(title):
         reasons.append("bundle")
-    if scanner.PREBUILT.search(title) or scanner.SMALL_PC.search(title) or scanner.LAPTOP_RAM.search(title):
+    specifics_text = " ".join(str(s) for s in (listing.get("specifics") or []))
+    if (scanner.PREBUILT.search(title) or scanner.SMALL_PC.search(title)
+            or scanner.LAPTOP_RAM.search(title) or scanner.LAPTOP_RAM.search(specifics_text)):
         reasons.append("laptop_or_oem")
     return reasons
 
@@ -309,11 +311,25 @@ def _identity_reasons(listing):
     return reasons
 
 
+def default_snapshot(part, model, *, now=None):
+    """Dated sold comps first, then live cached active BIN floor, then MVP prices.csv median."""
+    sold = market_comps.snapshot(part, model, now=now)
+    if sold["credible"]:
+        return sold
+    ab = market_comps.active_bin_snapshot(part, model, now=now, sold_fallback=sold)
+    if ab and ab["credible"]:
+        return ab
+    csv_snap = market_comps.prices_csv_snapshot(part, model, now=now)
+    if csv_snap and csv_snap["credible"]:
+        return csv_snap
+    return sold
+
+
 def decide(listing, search=None, *, now=None, snapshot_fn=None, min_discount_pct=None):
     """The deal decision for one scored listing (scanner.score_listing output)."""
     now = now or datetime.now(timezone.utc)
     pct = config.DEAL_MIN_DISCOUNT_PCT if min_discount_pct is None else min_discount_pct
-    snapshot_fn = snapshot_fn or (lambda part, model: market_comps.snapshot(part, model, now=now))
+    snapshot_fn = snapshot_fn or (lambda part, model: default_snapshot(part, model, now=now))
     reasons = _type_reasons(listing, search) + _identity_reasons(listing)
 
     cond_reason = condition_field_reason(listing)

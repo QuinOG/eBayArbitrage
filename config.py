@@ -36,7 +36,7 @@ SEARCHES = [
     {"name": "GPU", "category_id": "27386",
      # Brand words, not model numbers, so a new series (RTX 60, RX 10000, Arc C) is found on launch day.
      "families": ["rtx", "gtx", "rx", "radeon", "arc", "vega"],
-     "age_hours": 4, "paginate": True,
+     "age_hours": 48, "paginate": True,
      "parts": ["gpu"], "required": ["gpu"]},
     {"name": "Combo", "category_id": "131511", "combo": True,
      "q": "(ryzen,b450,b550,x570,b650,i5-12,i5-13,i5-14,i7-12,i7-13,b660,b760,z690,z790)",
@@ -45,17 +45,17 @@ SEARCHES = [
      "age_hours": 30 * 24, "paginate": True, "max_pages": 50},  # 50 x 200 = eBay's 10,000-result cap
     {"name": "CPU", "category_id": "164",
      "families": ["ryzen", "i3", "i5", "i7", "i9", "core ultra"],
-     "age_hours": 4, "paginate": True,
+     "age_hours": 48, "paginate": True,
      "parts": ["cpu"], "required": ["cpu"]},
     {"name": "Motherboard", "category_id": "1244",
      # No keywords: the whole category, paged through the window. Board titles spell chipsets too many
      # ways for a word list ("B650E", "X870E", "B550I", "AX370", "H370M"), and a missed spelling is a
      # missed family. Old and server boards are dropped locally by GAMING_MIN_SPEC.
-     "age_hours": 4, "paginate": True,
+     "age_hours": 48, "paginate": True,
      "parts": ["mobo"], "required": ["mobo"]},
     {"name": "RAM", "category_id": "170083",
      "families": ["ddr4", "ddr5"],
-     "age_hours": 4, "paginate": True,
+     "age_hours": 48, "paginate": True,
      "parts": ["ram"], "required": ["ram"]},
     {"name": "Desktop", "category_id": "179",
      "q": "(rtx 3060,rtx 3070,rtx 4060,rtx 4070,rx 6600,rx 6700)",
@@ -124,10 +124,10 @@ EBAY_DAILY_CALL_BUDGET = 4500  # soft safety cap below eBay Browse API's 5,000/d
 
 LISTINGS_PER_SEARCH = 50       # newest N listings per search (Browse API max is 200)
 COMBO_PAGE_SIZE = 200          # page through the entire 30-day combo search
-MAX_LISTING_AGE_HOURS = 4      # ignore listings older than this
+MAX_LISTING_AGE_HOURS = 48     # ignore listings older than this
 ITEM_LOCATION_COUNTRY = "US"   # only listings shipping from this country
 BUYER_ZIP = "32607"            # your ZIP code, so eBay returns real shipping costs ("" to turn off)
-SCAN_CACHE_SECONDS = 90        # reuse a scan this long; the Refresh button skips it
+SCAN_CACHE_SECONDS = 300       # reuse a scan this long; the Refresh button skips it
 
 # Preserve the historical data, but withhold disputed values from buying decisions.
 PRICE_REVIEWS = {
@@ -143,10 +143,13 @@ DEAL_MIN_DISCOUNT_PCT = 10
 DEAL_COMPONENTS = ("gpu", "cpu", "mobo", "ram")   # exact variants only; whole PCs, lots and auctions stay in specialist tools
 DEAL_CONDITION_IDS = ("3000",)                    # eBay "Used". New, open box and refurbished compare against other markets.
 DEAL_DECISION_TTL_MINUTES = 30                    # recheck availability and price after this
-DEAL_DETAIL_FETCH_LIMIT = 25                      # detail calls per scan to read condition evidence for candidates
+DEAL_DETAIL_FETCH_LIMIT = 15                      # detail calls per scan to read condition evidence for candidates
 DEAL_DETAIL_BUDGET_RESERVE = 300                  # skip those calls when fewer than this many daily calls remain
 
-# Dated sold comparisons (market_comps.py, data/sold_comps.csv). Undated prices.csv medians never qualify a deal.
+# Dated sold comparisons (market_comps.py, data/sold_comps.csv).
+# While getting the MVP running, ALLOW_PRICES_CSV_FALLBACK lets data/prices.csv medians price variants
+# that lack fresh 7-day sold comps or cached active BIN floors.
+ALLOW_PRICES_CSV_FALLBACK = True
 COMPS_WINDOW_DAYS = 30        # only sales this recent count
 COMPS_MIN_SAMPLES = 8         # comparable sales needed inside the window
 COMPS_RECENT_DAYS = 7         # at least one sale this recent
@@ -162,7 +165,7 @@ ACTIVE_BIN_DISCOUNT = 0.15       # 15% discount below the clean active BIN floor
 ACTIVE_BIN_MIN_COMPS = 3         # require at least 3 clean active BIN comps
 ACTIVE_BIN_TOP_N = 6             # use the lowest N clean BIN listings for the floor
 ACTIVE_BIN_TTL_DAYS = 7          # cache each model's BIN estimate for 7 days
-ACTIVE_BIN_MAX_LIVE_PER_SCAN = 25  # cap live Browse API lookups per scan run
+ACTIVE_BIN_MAX_LIVE_PER_SCAN = 12  # cap live Browse API lookups per scan run
 
 # --- Local-Build Motherboard Value Cap ---
 # Old/rare motherboards (X99, Z370, H310I, etc.) often sell high on eBay due to

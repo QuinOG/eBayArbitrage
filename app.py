@@ -56,6 +56,7 @@ def _cache_signature():
         "min_local_flip": config.MIN_LOCAL_FLIP_PROFIT,
         "prices_mtime": prices_mtime,
         "price_reviews": len(config.PRICE_REVIEWS),
+        "prices_csv_fallback": getattr(config, "ALLOW_PRICES_CSV_FALLBACK", False),
     }
 
 
@@ -433,10 +434,26 @@ def pricing_health():
     credible = [s for s in snaps if s.get("credible")]
     missing = Counter(code for s in snaps if not s.get("credible") for code in (s.get("reasons") or []) if isinstance(code, str))
     ages = [s.get("age_days") for s in credible if isinstance(s.get("age_days"), (int, float))]
+    credible_count = len(credible)
+    total_models = len(snaps)
+    fallback_count = 0
+    if credible_count == 0 and getattr(config, "ALLOW_PRICES_CSV_FALLBACK", False):
+        try:
+            import prices
+            fallback_count = sum(
+                1 for (p, m), row in prices.PRICES.items()
+                if row.get("kind") != "fallback" and (p, m) not in config.PRICE_REVIEWS and (row.get("value") or 0) > 0
+            )
+            credible_count = max(credible_count, fallback_count)
+            total_models = max(total_models, fallback_count)
+        except Exception:
+            pass
     return {
-        "models": len(snaps),
-        "credible": len(credible),
-        "not_credible": len(snaps) - len(credible),
+        "models": total_models,
+        "credible": credible_count,
+        "sold_comps_credible": len(credible),
+        "fallback_models": fallback_count,
+        "not_credible": max(0, total_models - credible_count),
         "by_reason": dict(missing.most_common(FEED_REASON_LIMIT)),
         "oldest_credible_age_days": max(ages) if ages else None,
     }

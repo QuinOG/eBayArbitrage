@@ -136,14 +136,14 @@ RAM_JUNK = re.compile(r"for parts|not working|broken|damaged|as[- ]is|untested|r
 
 
 def extract_ram(title):
-    t = title.lower().replace("so-dimm", "sodimm")
+    t = re.sub(r"\bso[\s-]+dimm\b", "sodimm", title.lower())
     gen = re.search(r"ddr\s?([345])|\bpc([345])[l]?-", t)
     if not gen:
         return None
     gen = f"DDR{gen[1] or gen[2]}"
     if re.search(r"(?<!non-)(?<!non )\becc\b|registered|\brdimm|lrdimm|server|\breg\b", t):
         form = "Server"
-    elif re.search(r"sodimm|laptop|notebook|260-?pin|262-?pin|204-?pin|imac|mac mini", t):
+    elif re.search(r"sodimm|small[\s-]+outline|laptop|notebook|macbook|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|\bimac\b|mac[\s-]+mini|\bm471[a-z0-9]+|\bhma8[a-z0-9]*gs[a-z0-9]*|\bmta[a-z0-9]*sf[a-z0-9]*|\bct\d+g\d+sfd", t):
         form = "Laptop"
     else:
         form = "Desktop"
@@ -350,8 +350,27 @@ def classify(sale):
     return models[0], "ok"
 
 
-def main(paths, kind="cpu"):
+def center_value(values):
+    """Average of middle 5 sales when n >= 25, middle 3 when n >= 15, else median."""
+    ordered = sorted(values)
+    n = len(ordered)
+    if n >= 25:
+        start = (n - 5) // 2
+        band = ordered[start:start + 5]
+        return round(sum(band) / len(band), 2)
+    if n >= 15:
+        start = (n - 3) // 2
+        band = ordered[start:start + 3]
+        return round(sum(band) / len(band), 2)
+    return round(statistics.median(ordered), 2)
+
+
+def main(paths, kind="cpu", *, min_spec=False):
     classify_fn = {"mobo": classify_mobo, "ram": classify_ram, "gpu": classify_gpu}.get(kind, classify)
+    min_spec_fn = None
+    if min_spec:
+        import scanner
+        min_spec_fn = scanner.meets_min_flip_spec
     sales = []
     for p in paths:
         sales += parse_file(p)
@@ -376,6 +395,10 @@ def main(paths, kind="cpu"):
                 why = f"older than {DAYS} days"
             if why == "ok" and s["format"] == "best_offer":
                 why = "accepted offer, price paid unknown"  # the page shows the asking price, not the sale
+            if why == "ok" and min_spec_fn and bm:
+                ok_spec, _ = min_spec_fn({"title": s["title"]}, [{"part": kind, "model": bm[1]}])
+                if not ok_spec:
+                    why = "below min spec"
             reasons[why] = reasons.get(why, 0) + 1
             total = round(s["price"] + s["shipping"], 2) if s["shipping"] is not None else None
             w.writerow([s["date"].date(), bm[0] if bm else "", bm[1] if bm else "", s["price"],
@@ -388,7 +411,7 @@ def main(paths, kind="cpu"):
         use = [t for _, t in items]  # best offers were already set aside above
         rows.append(dict(
             brand=brand, model=model,
-            value=round(statistics.median(use), 2),
+            value=center_value(use),
             sales=len(items),
             used_for_value=len(use),
             low=round(min(t for _, t in items), 2),
@@ -416,7 +439,7 @@ def main(paths, kind="cpu"):
             w = csv.writer(f)
             w.writerow(["chipset", "value", "sales", "low", "high"])
             for c, ts in sorted(chips.items(), key=lambda x: -len(x[1])):
-                w.writerow([c, round(statistics.median(ts), 2), len(ts), min(ts), max(ts)])
+                w.writerow([c, center_value(ts), len(ts), min(ts), max(ts)])
         print("Wrote mobo_chipset_table.csv (fallback value by chipset when a model has low data).")
 
     if kind == "ram":
@@ -428,7 +451,7 @@ def main(paths, kind="cpu"):
             w = csv.writer(f)
             w.writerow(["type_and_total", "value", "sales", "low", "high"])
             for c, ts in sorted(caps.items(), key=lambda x: -len(x[1])):
-                w.writerow([c, round(statistics.median(ts), 2), len(ts), min(ts), max(ts)])
+                w.writerow([c, center_value(ts), len(ts), min(ts), max(ts)])
         print("Wrote ram_capacity_table.csv (fallback value by DDR type + form + total GB).")
 
     print(f"Read {len(sales)} sales ({len(unique)} unique) from {len(paths)} file(s).")
@@ -479,8 +502,11 @@ def combine():
         w.writerows(rows)
     os.replace(tmp, data_path("prices.csv"))
     kept = [p for p in PARTS if p not in refreshed]
-    print(f"Wrote prices.csv ({len(rows)} rows). Refreshed: {', '.join(refreshed)}. "
-          f"Kept: {', '.join(kept) or 'none'}.")
+    if kept:
+        print(f"Wrote prices.csv ({len(rows)} rows). Refreshed: {', '.join(refreshed)}. "
+              f"Unchanged: {', '.join(kept)}.")
+    else:
+        print(f"Wrote prices.csv ({len(rows)} rows). Refreshed all parts: {', '.join(refreshed)}.")
 
 
 if __name__ == "__main__":

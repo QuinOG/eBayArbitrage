@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 import config
+import market_comps
 import prices
 import scanner
 
@@ -26,6 +27,9 @@ class ScoringTest(unittest.TestCase):
             mock.patch.object(config, "SALES_TAX_RATE", 0.10),
             mock.patch.object(config, "TAX_ON_SHIPPING", True),
             mock.patch.object(config, "MIN_PROFIT", 20.0),
+            mock.patch.object(config, "ACTIVE_BIN_ENABLED", False),
+            mock.patch.object(config, "ALLOW_PRICES_CSV_FALLBACK", False),
+            mock.patch.object(market_comps, "COMPS_FILE", "__nonexistent_comps__.csv"),
         ]
         for p in patches:
             p.start()

@@ -106,7 +106,11 @@ COUNT_SIZE = re.compile(r"(?:\(([1-8])\)\s*x?\s*(\d{1,3})\s*gb\b|\b([1-8])\s+(\d
 SIZE_IN = re.compile(r"\b(\d{1,3})\s*gb\s*(ddr\d\s*)?\(?\s*([1-8])\s*(?:x\s*)?(?:sticks?|modules?|dimms?)\)?", re.IGNORECASE)
 # The kit layout is written as one stick: "1x16GB", "16GB x1", "single stick"
 ONE_STICK = re.compile(r"\b1\s*x\s*\d+\s*gb|\d+\s*gb\s*x\s*1\b|single\s*(?:stick|module|dimm|channel)", re.IGNORECASE)
-LAPTOP_RAM = re.compile(r"so-?dimm|laptop|notebook", re.IGNORECASE)
+LAPTOP_RAM = re.compile(
+    r"\bso[\s-]*dimm\b|small[\s-]+outline|\blaptop\b|\bnotebook\b|\bmacbook\b|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|"
+    r"\bm471[a-z0-9]+|\bhma8[a-z0-9]*gs[a-z0-9]*|\bmta[a-z0-9]*sf[a-z0-9]*|\bct\d+g\d+sfd",
+    re.IGNORECASE,
+)
 
 
 def split_size(m):
@@ -1236,15 +1240,23 @@ def scan_all(reports=None, previous_listings=None, searches=None):
     scored, errors = [], []
     reports = reports if reports is not None else []
     active_searches = config.SEARCHES if searches is None else searches
+    import threading
+    budget_lock = threading.Lock()
     budget = {"pages": config.SCAN_PAGE_BUDGET}
-    for search in active_searches:
+
+    def _run_one(search):
         report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0, "reused": 0}
-        reports.append(report)
-        listings, search_errors = run_search(search, report, search_listings, budget)
-        errors.extend(search_errors)
+        local_scored, local_errors = [], []
+        with budget_lock:
+            local_budget = {"pages": budget["pages"]}
+        listings, search_errors = run_search(search, report, search_listings, local_budget)
+        with budget_lock:
+            spent = max(0, report.get("pages", 0))
+            budget["pages"] = max(0, budget["pages"] - spent)
+        local_errors.extend(search_errors)
         if listings is None:
-            continue
-        start = len(scored)  # this search's results, reused and fresh, for its coverage counts
+            return report, local_scored, local_errors
+
         def exclude_old_combo(listing):
             is_combo = bool(search.get("combo")) or "combo" in str(search.get("name") or "").lower()
             combo = is_combo or BUNDLE.search(listing["title"])
@@ -1271,7 +1283,7 @@ def scan_all(reports=None, previous_listings=None, searches=None):
                     "image_url": listing.get("image_url") or prev.get("image_url", ""),
                     "best_offer": listing.get("best_offer", prev.get("best_offer", False)),
                 }
-                scored.append(reused)
+                local_scored.append(reused)
                 report["reused"] += 1
             else:
                 fresh_listings.append(listing)
@@ -1284,14 +1296,25 @@ def scan_all(reports=None, previous_listings=None, searches=None):
             report["details_failed"] = sum(not (l.get("specifics") or l.get("description")) for l in fresh_listings)
             fresh_listings = [listing for listing in fresh_listings if not exclude_old_combo(listing)]
         report["analyzed"] = report["reused"] + len(fresh_listings)
-        errors.extend(f"{search['name']}: {warning}" for warning in report.get("warnings", []))
+        local_errors.extend(f"{search['name']}: {warning}" for warning in report.get("warnings", []))
         for listing in fresh_listings:
             result = score_listing(listing, search)
             if search.get("details") and not (listing.get("specifics") or listing.get("description")):
                 result["flags"].append("Item details unavailable. Parts and memory type checked from title only.")
                 result["confidence"] = "low"
-            scored.append(result)
-        count_models(report, scored[start:])
+            local_scored.append(result)
+        count_models(report, local_scored)
+        return report, local_scored, local_errors
+
+    if len(active_searches) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(active_searches))) as pool:
+            search_results = list(pool.map(_run_one, active_searches))
+    else:
+        search_results = [_run_one(s) for s in active_searches]
+    for report, local_scored, local_errors in search_results:
+        reports.append(report)
+        scored.extend(local_scored)
+        errors.extend(local_errors)
     save_details_cache()
     scored.sort(key=lambda d: d["profit"], reverse=True)
     # Stage 2: strict active BIN verification for candidate deals and unseen modern parts
@@ -1303,6 +1326,8 @@ def scan_all(reports=None, previous_listings=None, searches=None):
             to_verify = []
             seen_models = set()
             for item in scored:
+                if item.get("meets_min_spec") is False:
+                    continue
                 has_unpriced = item.get("flip_ready") and any(
                     p.get("kind") == "no data" and p.get("part") in ("mobo", "cpu", "gpu", "ram")
                     for p in item.get("parts") or []
@@ -1320,7 +1345,7 @@ def scan_all(reports=None, previous_listings=None, searches=None):
                 if len(to_verify) >= config.ACTIVE_BIN_MAX_LIVE_PER_SCAN:
                     break
             if to_verify:
-                with ThreadPoolExecutor(max_workers=4) as pool:
+                with ThreadPoolExecutor(max_workers=8) as pool:
                     list(pool.map(lambda k: active_bin.fetch_active_bin(k[0], k[1]), to_verify))
                 # Re-score listings whose parts now have fresh active BIN caps or values.
                 for item in scored:
@@ -1388,26 +1413,35 @@ def scan_all(reports=None, previous_listings=None, searches=None):
 def qualify_deals(listings, searches_by_name, get_details, now=None):
     """
     The final deal decision, after repricing and deduplication. Candidates blocked only by unread
-    condition evidence get their description fetched (bounded by config.DEAL_DETAIL_FETCH_LIMIT and the
-    daily API budget), are re-scored with it, and are decided again. Every listing ends with a fresh
+    condition evidence get their description fetched in parallel (bounded by config.DEAL_DETAIL_FETCH_LIMIT
+    and the daily API budget), are re-scored with it, and are decided again. Every listing ends with a fresh
     deal_decision and is_deal.
     """
+    from concurrent.futures import ThreadPoolExecutor
     import deal_decision
     from ebay_api import budget_exhausted
-    fetched = 0
+    to_fetch = []
+    search_for = []
     for i, item in enumerate(listings):
         search = searches_by_name.get(item.get("search")) or {"name": item.get("search") or "", "parts": [], "required": []}
+        search_for.append(search)
         decision = deal_decision.decide(item, search, now=now)
         if (deal_decision.needs_details(decision) and item.get("item_id")
-                and fetched < config.DEAL_DETAIL_FETCH_LIMIT
+                and len(to_fetch) < config.DEAL_DETAIL_FETCH_LIMIT
                 and not budget_exhausted(reserve=config.DEAL_DETAIL_BUDGET_RESERVE)):
-            fetched += 1
-            details = get_details(item["item_id"]) or {}
+            to_fetch.append((i, item, search))
+    if to_fetch:
+        if len(to_fetch) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(to_fetch))) as pool:
+                fetched_details = list(pool.map(lambda t: get_details(t[1]["item_id"]) or {}, to_fetch))
+        else:
+            fetched_details = [get_details(to_fetch[0][1]["item_id"]) or {}]
+        for (i, item, search), details in zip(to_fetch, fetched_details):
             if details.get("specifics") or details.get("description") or details.get("condition_description"):
                 raw = {k: v for k, v in item.items() if k not in SCORED_KEYS}
-                item = score_listing({**raw, **details}, search)
-                listings[i] = item
-        deal_decision.apply(item, search, now=now)
+                listings[i] = score_listing({**raw, **details}, search)
+    for i, item in enumerate(listings):
+        deal_decision.apply(item, search_for[i], now=now)
     return listings
 
 

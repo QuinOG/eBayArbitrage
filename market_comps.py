@@ -191,6 +191,10 @@ def validate(row, *, today=None):
     problem = exact_variant_problem(part, model)
     if problem:
         return None, problem
+    import scanner
+    ok_spec, _ = scanner.meets_min_flip_spec({"title": title}, [{"part": part, "model": model}])
+    if not ok_spec:
+        return None, "below gaming minimum spec"
     clean = {
         "sale_id": str(row.get("sale_id") or "").strip(),
         "sale_date": sold.isoformat(),
@@ -210,14 +214,16 @@ def validate(row, *, today=None):
     return clean, None
 
 
-def read_comps(path=COMPS_FILE):
+def read_comps(path=None):
+    path = COMPS_FILE if path is None else path
     if not os.path.exists(path):
         return []
     with open(path, newline="", encoding="utf-8") as f:
         return [dict(r) for r in csv.DictReader(f)]
 
 
-def write_comps(rows, path=COMPS_FILE):
+def write_comps(rows, path=None):
+    path = COMPS_FILE if path is None else path
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
@@ -229,8 +235,9 @@ def write_comps(rows, path=COMPS_FILE):
         _CACHE["path"] = None
 
 
-def import_rows(rows, *, path=COMPS_FILE, part=None, source=None, today=None):
+def import_rows(rows, *, path=None, part=None, source=None, today=None):
     """Validate, deduplicate and append sales. Returns {"added", "duplicates", "rejected": {reason: n}}."""
+    path = COMPS_FILE if path is None else path
     existing = read_comps(path)
     seen = {_sale_key(r) for r in existing}
     report = {"added": 0, "duplicates": 0, "rejected": {}}
@@ -290,13 +297,13 @@ def normalize_header(row):
     return out
 
 
-def import_csv(src, *, path=COMPS_FILE, part=None, source="operator", today=None):
+def import_csv(src, *, path=None, part=None, source="operator", today=None):
     with open(src, newline="", encoding="utf-8-sig") as f:
         rows = [normalize_header(r) for r in csv.DictReader(f)]
     return import_rows(rows, path=path, part=part, source=source, today=today)
 
 
-def import_sales_clean(part, src=None, *, path=COMPS_FILE, today=None):
+def import_sales_clean(part, src=None, *, path=None, today=None):
     """Import collect_sold.py output. Those pages are used-only sold searches with dated sales."""
     src = src or os.path.join(DATA_DIR, f"{part}_sales_clean.csv")
     rows = []
@@ -312,7 +319,8 @@ def import_sales_clean(part, src=None, *, path=COMPS_FILE, today=None):
 
 # --- Snapshots ---
 
-def _index(path=COMPS_FILE):
+def _index(path=None):
+    path = COMPS_FILE if path is None else path
     try:
         mtime = os.path.getmtime(path)
     except OSError:
@@ -334,7 +342,7 @@ def _index(path=COMPS_FILE):
     return index
 
 
-def comps_for(part, model, path=COMPS_FILE):
+def comps_for(part, model, path=None):
     return list(_index(path).get((part, model), []))
 
 
@@ -346,11 +354,31 @@ def _median_floor(values):
     return ordered[mid] if n % 2 else (ordered[mid - 1] + ordered[mid]) // 2
 
 
+def _center_floor(values):
+    """
+    Robust market center in whole cents (rounded down):
+      - n >= 25: average of the middle 5 sorted sales (trims 80%+ of tails, smooths median steps)
+      - 15 <= n < 25: average of the middle 3 sorted sales
+      - n < 15: exact median (avoids skew on small samples)
+    """
+    ordered = sorted(values)
+    n = len(ordered)
+    if n >= 25:
+        start = (n - 5) // 2
+        band = ordered[start:start + 5]
+        return sum(band) // len(band)
+    if n >= 15:
+        start = (n - 3) // 2
+        band = ordered[start:start + 3]
+        return sum(band) // len(band)
+    return _median_floor(ordered)
+
+
 def _midnight(day):
     return datetime.combine(day, time.min, tzinfo=timezone.utc)
 
 
-def snapshot(part, model, *, now=None, comps=None, path=COMPS_FILE):
+def snapshot(part, model, *, now=None, comps=None, path=None):
     """
     The market for one exact variant. comps: optional list of {"sale_date", "total_cents", "sale_id"}.
     Returns a dict with credible (bool), reasons (codes) and the numbers behind them.
@@ -380,7 +408,7 @@ def snapshot(part, model, *, now=None, comps=None, path=COMPS_FILE):
         return result
     ids = sorted(f"{r['sale_id'] or r['sale_date'].isoformat()}:{r['total_cents']}" for r in window)
     result.update(
-        market_cents=_median_floor(totals), low_cents=min(totals), high_cents=max(totals),
+        market_cents=_center_floor(totals), low_cents=min(totals), high_cents=max(totals),
         newest_sale_date=window[0]["sale_date"].isoformat(), oldest_sale_date=window[-1]["sale_date"].isoformat(),
         age_days=(today - window[0]["sale_date"]).days,
         snapshot_id=hashlib.sha1(f"{part}|{model}|{'|'.join(ids)}".encode()).hexdigest()[:16],
@@ -411,9 +439,112 @@ def snapshot(part, model, *, now=None, comps=None, path=COMPS_FILE):
     return result
 
 
-def coverage(path=COMPS_FILE, now=None):
+def coverage(path=None, now=None):
     """Every model with comps on file and whether its snapshot is credible, for diagnostics."""
     return [snapshot(part, model, now=now, path=path) for (part, model) in sorted(_index(path), key=str)]
+
+
+def active_bin_snapshot(part, model, *, now=None, sold_fallback=None):
+    """
+    Live Buy-It-Now market snapshot from active_bin.py (eBay Browse API).
+    Used when dated sold comps in data/sold_comps.csv are missing or stale.
+    """
+    if not config.ACTIVE_BIN_ENABLED:
+        return None
+    if (part, model) in config.PRICE_REVIEWS or exact_variant_problem(part, model):
+        return None
+    import active_bin
+    rec = active_bin.get_cached(part, model)
+    if not rec:
+        return None
+    sales = int(rec.get("sales") or 0)
+    if sales < config.ACTIVE_BIN_MIN_COMPS or rec.get("confidence") not in ("high", "medium"):
+        return None
+    market_cents = to_cents(rec.get("value"))
+    if market_cents is None or market_cents <= 0:
+        return None
+    # Never price above recent 30-day sold comps when at least 3 dated sales exist.
+    if (sold_fallback and (sold_fallback.get("sample_count") or 0) >= 3
+            and sold_fallback.get("market_cents") and sold_fallback["market_cents"] > 0):
+        market_cents = min(market_cents, int(sold_fallback["market_cents"]))
+    now = now or utc_now()
+    fetched_at = rec.get("fetched_at")
+    if fetched_at:
+        fetched_dt = datetime.fromtimestamp(float(fetched_at), tz=timezone.utc)
+        valid_dt = fetched_dt + timedelta(days=config.ACTIVE_BIN_TTL_DAYS)
+        if valid_dt <= now:
+            return None
+        newest_date = fetched_dt.date().isoformat()
+        age_days = max(0, (now.astimezone(timezone.utc).date() - fetched_dt.date()).days)
+    else:
+        valid_dt = now + timedelta(days=config.ACTIVE_BIN_TTL_DAYS)
+        newest_date = now.astimezone(timezone.utc).date().isoformat()
+        age_days = 0
+    return {
+        "part": part,
+        "model": model,
+        "credible": True,
+        "source": "active_bin",
+        "reasons": [],
+        "market_cents": market_cents,
+        "sample_count": sales,
+        "total_on_file": sales,
+        "window_days": config.ACTIVE_BIN_TTL_DAYS,
+        "low_cents": to_cents(rec.get("raw_floor")) or market_cents,
+        "high_cents": to_cents(rec.get("raw_floor")) or market_cents,
+        "q1_cents": None,
+        "q3_cents": None,
+        "newest_sale_date": newest_date,
+        "oldest_sale_date": newest_date,
+        "age_days": age_days,
+        "recent_count": sales,
+        "recent_median_cents": None,
+        "snapshot_id": hashlib.sha1(f"active_bin|{part}|{model}|{market_cents}|{sales}".encode()).hexdigest()[:16],
+        "valid_until": iso_utc(valid_dt),
+    }
+
+
+def prices_csv_snapshot(part, model, *, now=None):
+    """
+    MVP fallback using data/prices.csv sold medians (via prices.lookup) when dated 7-day sold_comps.csv
+    and active_bin.py do not have a credible snapshot for this exact variant.
+    """
+    if not getattr(config, "ALLOW_PRICES_CSV_FALLBACK", False):
+        return None
+    if (part, model) in config.PRICE_REVIEWS or exact_variant_problem(part, model):
+        return None
+    import prices
+    row = prices.lookup(part, model)
+    if not row or row.get("kind") == "fallback":
+        return None
+    market_cents = to_cents(row.get("value"))
+    if market_cents is None or market_cents <= 0:
+        return None
+    sales = max(1, int(row.get("sales") or 1))
+    now = now or utc_now()
+    valid_dt = now + timedelta(days=1)
+    return {
+        "part": part,
+        "model": model,
+        "credible": True,
+        "source": row.get("kind") or "prices_csv",
+        "reasons": [],
+        "market_cents": market_cents,
+        "sample_count": sales,
+        "total_on_file": sales,
+        "window_days": 90,
+        "low_cents": market_cents,
+        "high_cents": market_cents,
+        "q1_cents": None,
+        "q3_cents": None,
+        "newest_sale_date": None,
+        "oldest_sale_date": None,
+        "age_days": None,
+        "recent_count": 0,
+        "recent_median_cents": None,
+        "snapshot_id": hashlib.sha1(f"prices_csv|{part}|{model}|{market_cents}|{sales}".encode()).hexdigest()[:16],
+        "valid_until": iso_utc(valid_dt),
+    }
 
 
 def main(argv=None):

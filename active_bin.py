@@ -64,7 +64,8 @@ COMBO_RE = re.compile(
 
 SERVER_RAM_RE = re.compile(
     r"\becc\b|\breg(?:istered)?\b|\brdimm\b|\blrdimm\b|\bserver\b|\bworkstation\b|\bxeon\b|"
-    r"\bso-?dimm\b|\blaptop\b|\bnotebook\b|\bmacbook\b|\bpc[345]l?-\d+[a-z]*r\b",
+    r"\bso[\s-]*dimm\b|small[\s-]+outline|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|"
+    r"\blaptop\b|\bnotebook\b|\bmacbook\b|\bpc[345]l?-\d+[a-z]*r\b",
     re.IGNORECASE,
 )
 
