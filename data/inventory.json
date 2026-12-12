@@ -1,9 +1,27 @@
 [
   {
+    "id": "7aa458c79f",
+    "category": "ram",
+    "name": "DDR4 3200 16GB Stick",
+    "quantity": 2,
+    "unit_cost": 25.0,
+    "cost_known": true,
+    "platform": "",
+    "platform_source": "auto",
+    "ram_type": "DDR4",
+    "capacity_gb": 16,
+    "speed_mhz": 3200,
+    "status": "in_build",
+    "build_id": "bld-b5212b1b",
+    "notes": "4 sticks total (64GB). Can split into two 32GB (2x16GB) gaming builds or one 64GB workstation build.",
+    "added_at": 1796777200.0,
+    "reservations": []
+  },
+  {
     "id": "ram-ddr4-64g",
     "category": "ram",
     "name": "DDR4 3200 16GB Stick",
-    "quantity": 4,
+    "quantity": 2,
     "unit_cost": 25.0,
     "cost_known": true,
     "platform": "",
@@ -14,6 +32,7 @@
     "status": "available",
     "build_id": null,
     "notes": "4 sticks total (64GB). Can split into two 32GB (2x16GB) gaming builds or one 64GB workstation build.",
-    "added_at": 1796777200.0
+    "added_at": 1796777200.0,
+    "reservations": []
   }
 ]

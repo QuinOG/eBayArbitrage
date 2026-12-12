@@ -35,36 +35,44 @@ class TestTriageAlertsFlipEngine(unittest.TestCase):
         self.assertFalse(bad_dmg)
 
     def test_alert_candidate_filtering_and_deduplication(self):
+        def dd(delivered, market=20000, eligible=True):
+            return {"eligible": eligible, "delivered_cents": delivered, "market_cents": market,
+                    "discount_pct": round(100 * (market - delivered) / market, 2), "sample_count": 9,
+                    "expires_at": "2999-01-01T00:00:00Z", "condition_evidence": ["Seller: tested and working"]}
+        tri = {"dismissed": {}, "bought": {}}
         deals = [
-            {"item_id": "1", "title": "Ryzen 5 5600 + B550", "price": 120.0, "profit": 45.0, "flip_ready": True},
-            {"item_id": "2", "title": "i5-6500 + H110", "price": 50.0, "profit": 40.0, "flip_ready": False},
-            {"item_id": "3", "title": "Ryzen 7 5700X", "price": 150.0, "profit": 10.0, "flip_ready": True},
+            {"item_id": "1", "title": "RTX 3060 Ti", "price": 150.0, "deal_decision": dd(16000)},
+            # Large spread but the scanner rejected it: no alert.
+            {"item_id": "2", "title": "i5-6500 + H110", "price": 50.0, "profit": 90.0, "deal_decision": dd(5000, eligible=False)},
+            # Legacy listing with only a profit figure: no alert.
+            {"item_id": "3", "title": "Ryzen 7 5700X", "price": 150.0, "profit": 60.0, "flip_ready": True},
         ]
-        cands = alerts.filter_alert_candidates(deals, min_profit=25.0, flip_only=True, sent_map={}, triage_state={"dismissed": {}, "bought": {}})
+        cands = alerts.filter_alert_candidates(deals, triage_state=tri)
         self.assertEqual([c["item_id"] for c in cands], ["1"])
 
-        # Already alerted at $120 -> skipped; price drop to $105 -> alerted again
-        sent = {"1": {"price": 120.0}}
-        self.assertEqual(alerts.filter_alert_candidates(deals, min_profit=25.0, sent_map=sent, triage_state={"dismissed": {}, "bought": {}}), [])
-        deals[0]["price"] = 105.0
-        cands2 = alerts.filter_alert_candidates(deals, min_profit=25.0, sent_map=sent, triage_state={"dismissed": {}, "bought": {}})
+        # Already delivered at $160 -> skipped; delivered cost drops to $150 -> alerted again
+        sent = {"1": {"delivered_cents": 16000}}
+        self.assertEqual(alerts.filter_alert_candidates(deals, sent_map=sent, triage_state=tri), [])
+        deals[0]["deal_decision"] = dd(15000)
+        cands2 = alerts.filter_alert_candidates(deals, sent_map=sent, triage_state=tri)
         self.assertEqual([c["item_id"] for c in cands2], ["1"])
 
     def test_gmail_email_message_formatting(self):
         deal = {
-            "search": "Combo",
-            "title": "Ryzen 5 5600 + B550M",
+            "search": "GPU",
+            "item_id": "123456789",
+            "title": "EVGA RTX 3060 Ti 8GB",
             "listing_url": "https://www.ebay.com/itm/123456789",
             "condition": "Used",
-            "price": 130.0,
-            "shipping": 0.0,
-            "tax": 9.75,
-            "parts_value": 190.0,
-            "profit": 50.25,
-            "parts": [{"model": "Ryzen 5 5600", "value": 95.0, "confidence": "high", "kind": "active_bin"}],
+            "price": 150.0,
+            "shipping": 10.0,
+            "deal_decision": {"eligible": True, "variant": "RTX 3060 Ti", "delivered_cents": 16000,
+                              "market_cents": 20000, "discount_pct": 20.0, "sample_count": 9,
+                              "expires_at": "2999-01-01T00:00:00Z",
+                              "condition_evidence": ["Seller: tested and working"]},
         }
-        msg = alerts.build_email_message([deal], {"Ryzen 5 5600 + B550M": ["Pairs with DDR4 RAM"]}, "me@gmail.com", "me@gmail.com")
-        self.assertIn("+$50.25", msg["Subject"])
+        msg = alerts.build_email_message([deal], {"EVGA RTX 3060 Ti 8GB": ["Pairs with DDR4 RAM"]}, "me@gmail.com", "me@gmail.com")
+        self.assertIn("RTX 3060 Ti, $160.00 delivered, 20% below $200.00.", msg["Subject"])
         self.assertEqual(msg["To"], "me@gmail.com")
         body = msg.get_body(preferencelist=("plain",)).get_content()
         self.assertIn("Pairs with DDR4 RAM", body)

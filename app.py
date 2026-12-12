@@ -3,6 +3,8 @@ import math
 import os
 import threading
 import time
+from collections import Counter
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
@@ -22,6 +24,7 @@ app = Flask(__name__)
 SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "scan_cache.json")
 SCAN_CACHE = {"at": 0.0, "result": None}
 SCAN_LOCK = threading.Lock()  # Concurrent requests can share a scan.
+WORKER_FEED_DB = None  # Tests point this at a temp database. None means alert_store.DEFAULT_DB when allowed.
 
 
 def _disk_cache_enabled():
@@ -42,7 +45,9 @@ def _cache_signature():
     except OSError:
         prices_mtime = 0.0
     return {
-        "schema": 4,
+        "schema": 5,  # 5: rows carry deal_decision. Older caches cannot qualify deals.
+        "deal_min_discount": getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10),
+        "deal_version": current_decision_version(),
         "mobo_cap": config.MOBO_BUILD_CAP_ENABLED,
         "mobo_max": config.MOBO_MAX_BUILD_VALUE,
         "mobo_ratio": config.MOBO_CPU_RATIO_CAP,
@@ -123,16 +128,101 @@ def merge_into_scan_cache(new_listings, source="fast_lane"):
         return len(new_listings)
 
 
+def _worker_feed_path():
+    """The monitoring worker's database, or None when the web app must not read it.
+    Unit tests and the E2E fake server stay isolated unless a test sets WORKER_FEED_DB."""
+    if WORKER_FEED_DB:
+        return WORKER_FEED_DB
+    if os.environ.get("DISABLE_WORKER_FEED") or not _disk_cache_enabled():
+        return None
+    import alert_store
+    return alert_store.DEFAULT_DB
+
+
+def _load_worker_feed(now=None):
+    path = _worker_feed_path()
+    if not path:
+        return None
+    try:
+        import alert_store
+        return alert_store.read_scan_feed(path, time.time() if now is None else now)
+    except Exception:
+        app.logger.exception("could not read the monitoring worker's scan feed")
+        return None
+
+
+def _feed_key(listing):
+    return alerts.listing_key(listing) or listing.get("title")
+
+
+def merge_worker_feed(result, at, feed):
+    """Combine the web scan cache with the worker's scan feed without changing either.
+
+    For each listing the newer observation wins, so a newer rejection or price change from either
+    side replaces an older deal. A complete web scan drops worker rows it did not see that were
+    observed before it. The worker's errors and coverage reports join the web ones only when its
+    scan is newer than the web scan. Returns (result or None, scanned_at).
+    """
+    listings, errors, reports = result if result is not None else ([], [], [])
+    rows = (feed or {}).get("listings") or []
+    meta = (feed or {}).get("meta") or {}
+    if not rows and not meta:
+        return result, at
+    web_complete = result is not None and not errors and all(
+        not isinstance(r, dict) or r.get("complete") is not False for r in reports or [])
+    merged = {}
+    order = []
+    for d in listings:
+        key = _feed_key(d)
+        if not key:
+            continue
+        observed = float(d.get("seen_at") or at or 0.0)
+        if key not in merged:
+            order.append(key)
+        if key not in merged or observed >= merged[key][0]:
+            merged[key] = (observed, d)
+    for d in rows:
+        key = _feed_key(d)
+        observed = float(d.get("feed_observed_at") or 0.0)
+        if not key:
+            continue
+        if key not in merged:
+            if web_complete and observed < (at or 0.0):
+                continue  # the newer complete web scan no longer found it
+            order.append(key)
+            merged[key] = (observed, d)
+        elif observed > merged[key][0]:
+            merged[key] = (observed, d)
+    combined = [merged[k][1] for k in order]
+    combined.sort(key=lambda d: d.get("profit") or 0, reverse=True)
+
+    worker_at = float(meta.get("finished_at") or meta.get("started_at") or 0.0)
+    worker_rows_at = max((float(d.get("feed_observed_at") or 0.0) for d in rows), default=0.0)
+    errors, reports = list(errors), list(reports)
+    if worker_at > (at or 0.0):
+        label = "Monitoring worker"
+        errors += [f"{label}: {e}" for e in meta.get("errors") or []]
+        for r in meta.get("reports") or []:
+            if isinstance(r, dict):
+                reports.append({**r, "source": "deal_worker", "scanned_at": worker_at})
+        if meta.get("status") == "failed" and not meta.get("errors"):
+            errors.append(f"{label}: the last scan failed.")
+    scanned_at = max(at or 0.0, worker_at, worker_rows_at)
+    return (combined, errors, reports), scanned_at
+
+
 def get_cached_only():
-    """Return existing memory or disk scan cache immediately without hitting eBay."""
+    """Return existing memory or disk scan cache, merged with the worker's scan feed, without hitting eBay."""
     with SCAN_LOCK:
-        if SCAN_CACHE["result"] is not None:
-            return SCAN_CACHE["result"], SCAN_CACHE["at"]
-        loaded = _load_disk_scan_cache()
-        if loaded is not None:
-            SCAN_CACHE["result"], SCAN_CACHE["at"] = loaded
-            return loaded
+        if SCAN_CACHE["result"] is None:
+            loaded = _load_disk_scan_cache()
+            if loaded is not None:
+                SCAN_CACHE["result"], SCAN_CACHE["at"] = loaded
+        result, at = SCAN_CACHE["result"], SCAN_CACHE["at"]
+    merged, merged_at = merge_worker_feed(result, at, _load_worker_feed())
+    if merged is None:
         return None, 0.0
+    return merged, merged_at
 
 
 def cached_scan(refresh=False):
@@ -154,8 +244,10 @@ def cached_scan(refresh=False):
             SCAN_CACHE["result"] = None if errors else (listings, errors, reports)
             if not errors:
                 _save_disk_scan_cache((listings, errors, reports), scanned_at)
-            return (listings, errors, reports), scanned_at
-        return SCAN_CACHE["result"], SCAN_CACHE["at"]
+            result, at = (listings, errors, reports), scanned_at
+        else:
+            result, at = SCAN_CACHE["result"], SCAN_CACHE["at"]
+    return merge_worker_feed(result, at, _load_worker_feed())
 
 
 def read_amount(body, key, label):
@@ -174,6 +266,208 @@ def read_amount(body, key, label):
     return amount
 
 
+# ------------------------------------------------------------------
+# Deal feed: only unexpired, eligible fixed-price decisions reach the feed
+# ------------------------------------------------------------------
+# Rejection codes that mean the market price is missing or unusable, not that the listing is overpriced.
+PRICE_DATA_REASONS = frozenset({"no_market_data", "comps_insufficient", "comps_stale", "comps_too_dispersed"})
+FEED_REASON_LIMIT = 12
+
+
+def _parse_utc(value):
+    """An ISO timestamp as an aware UTC datetime, or None. Naive values are read as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _cents(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return int(round(value))
+
+
+def current_decision_version():
+    """The decision version this code accepts. Rows decided under another version are rechecked, not shown."""
+    version = getattr(config, "DEAL_DECISION_VERSION", None)
+    if version:
+        return version
+    try:
+        import deal_decision
+    except ImportError:
+        return None
+    return getattr(deal_decision, "VERSION", None) or getattr(deal_decision, "DECISION_VERSION", None)
+
+
+def _is_auction(listing):
+    return str(listing.get("buying_option") or "").upper() == "AUCTION" or listing.get("lane") == "auction"
+
+
+def classify_listing(listing, now=None):
+    """Where one scanned row belongs: eligible, expired, ineligible, undecided or auction.
+
+    A row counts as eligible only when its stored decision says so, has not expired, matches the
+    current decision version and still passes the integer-cents rule at today's minimum discount.
+    Rows cached before decisions existed, or with a malformed decision, are "undecided" and never shown.
+    """
+    if _is_auction(listing):
+        return "auction"
+    decision = listing.get("deal_decision")
+    if not isinstance(decision, dict) or not isinstance(decision.get("eligible"), bool):
+        return "undecided"
+    version = current_decision_version()
+    if version and decision.get("version") != version:
+        return "undecided"
+    expires = _parse_utc(decision.get("expires_at"))
+    now = now or datetime.now(timezone.utc)
+    if decision["eligible"] is not True:
+        return "ineligible"
+    if expires is None or expires <= now:
+        return "expired"
+    market, delivered = _cents(decision.get("market_cents")), _cents(decision.get("delivered_cents"))
+    pct = getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10)
+    if not market or market <= 0 or delivered is None or delivered < 0 or 100 * delivered > (100 - pct) * market:
+        return "ineligible"
+    return "eligible"
+
+
+def _rank_key(listing):
+    decision = listing["deal_decision"]
+    match = 2 if listing.get("completes_build") else (1 if listing.get("inventory_reasons") else 0)
+    market, delivered = _cents(decision.get("market_cents")), _cents(decision.get("delivered_cents"))
+    discount = (market - delivered) / market if market else 0.0
+    return (-match, -discount, delivered or 0)
+
+
+def deal_feed(listings, now=None):
+    """Split scanned rows into the feed (eligible deals, matched first) and diagnostics counts."""
+    now = now or datetime.now(timezone.utc)
+    counts = Counter()
+    reasons = Counter()
+    deals = []
+    no_price = 0
+    for d in listings or []:
+        kind = classify_listing(d, now)
+        counts[kind] += 1
+        if kind == "eligible":
+            deals.append(d)
+        elif kind == "ineligible":
+            codes = {c for c in (d.get("deal_decision") or {}).get("reasons") or [] if isinstance(c, str)}
+            reasons.update(codes)
+            no_price += bool(codes & PRICE_DATA_REASONS)
+    diagnostics = {
+        "scanned": len(listings or []),
+        "eligible": counts["eligible"],
+        "rejected": counts["ineligible"],
+        "expired": counts["expired"],
+        "undecided": counts["undecided"],
+        "auctions": counts["auction"],
+        "no_price_data": no_price,
+        "by_reason": dict(reasons.most_common(FEED_REASON_LIMIT)),
+    }
+    return deals, diagnostics
+
+
+def feed_status(diagnostics, errors, coverage, scanned):
+    """One honest answer for an empty or full feed."""
+    if diagnostics["eligible"]:
+        return {"state": "deals", "message": ""}
+    if not scanned:
+        return {"state": "not_scanned", "message": "No scan has finished yet."}
+    incomplete = bool(errors) or any(isinstance(r, dict) and r.get("complete") is False for r in coverage or [])
+    if incomplete:
+        return {"state": "scan_incomplete",
+                "message": "The last scan did not cover every search, so missing deals are possible."}
+    considered = diagnostics["scanned"] - diagnostics["auctions"]
+    if considered and diagnostics["undecided"] == considered:
+        return {"state": "needs_rescan",
+                "message": "These results were saved before deal checks existed. Refresh to check them."}
+    if diagnostics["rejected"] and diagnostics["no_price_data"] == diagnostics["rejected"]:
+        return {"state": "no_price_data",
+                "message": "No listing could be checked because dated sold prices are missing or out of date."}
+    if diagnostics["expired"] and not diagnostics["rejected"]:
+        return {"state": "expired", "message": "Every earlier deal has expired. Refresh to recheck price and availability."}
+    return {"state": "no_qualifying_deals", "message": "Nothing in the last scan meets the discount rule."}
+
+
+def monitoring_health():
+    """Worker heartbeat from alerts.worker_health(). Missing or failing health reads as unknown, never as fine."""
+    fn = getattr(alerts, "worker_health", None)
+    if not callable(fn):
+        return {"status": "unknown", "message": "Monitoring health is not available in this version."}
+    try:
+        health = fn()
+    except Exception:
+        app.logger.exception("worker_health failed")
+        return {"status": "unknown", "message": "Could not read monitoring health."}
+    if not isinstance(health, dict):
+        return {"status": "unknown", "message": "Monitoring health returned no details."}
+    return {"status": "unknown", **health}
+
+
+def pricing_health():
+    """Market data coverage from market_comps.coverage(), when that module exists."""
+    try:
+        import market_comps
+    except ImportError:
+        return None
+    fn = getattr(market_comps, "coverage", None)
+    if not callable(fn):
+        return None
+    try:
+        snapshots = fn()
+    except Exception:
+        app.logger.exception("market_comps.coverage failed")
+        return {"error": "Could not read sold price coverage."}
+    if isinstance(snapshots, dict):
+        snapshots = list(snapshots.values())
+    if not isinstance(snapshots, list):
+        return None
+    snaps = [s for s in snapshots if isinstance(s, dict)]
+    credible = [s for s in snaps if s.get("credible")]
+    missing = Counter(code for s in snaps if not s.get("credible") for code in (s.get("reasons") or []) if isinstance(code, str))
+    ages = [s.get("age_days") for s in credible if isinstance(s.get("age_days"), (int, float))]
+    return {
+        "models": len(snaps),
+        "credible": len(credible),
+        "not_credible": len(snaps) - len(credible),
+        "by_reason": dict(missing.most_common(FEED_REASON_LIMIT)),
+        "oldest_credible_age_days": max(ages) if ages else None,
+    }
+
+
+def _search_names(listings):
+    return list(dict.fromkeys([s["name"] for s in config.SEARCHES] + [d.get("search") for d in listings if d.get("search")]))
+
+
+def deals_payload(listings, errors, reports, scanned_at, cached, stale):
+    import ebay_api
+    deals, diagnostics = deal_feed(listings)
+    deals = sorted(_annotate_inventory_matches(deals), key=_rank_key)
+    return {
+        "listings": deals,
+        "errors": errors,
+        "scanned_at": scanned_at,
+        "min_discount_pct": getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10),
+        "decision_ttl_minutes": getattr(config, "DEAL_DECISION_TTL_MINUTES", None),
+        "searches": _search_names(deals),
+        "coverage": reports,
+        "api_usage": ebay_api.get_api_usage(),
+        "diagnostics": diagnostics,
+        "feed": feed_status(diagnostics, errors, reports, bool(scanned_at)),
+        "monitoring": monitoring_health(),
+        "pricing": pricing_health(),
+        "cached": cached,
+        "stale": stale,
+    }
+
+
 @app.route("/")
 def index():
     return render_template("desk.html", sales_tax_rate=config.SALES_TAX_RATE * 100,
@@ -182,7 +476,72 @@ def index():
 
 @app.route("/scanner")
 def scanner_page():
+    """Live assembly scanner. The page itself picks live mode; /assembly serves the same file as a sample."""
+    return render_template("assembly.html")
+
+
+@app.route("/scanner/advanced")
+def scanner_advanced_page():
+    """Original filterable deal feed, kept for advanced use."""
     return render_template("index.html")
+
+
+@app.route("/assembly")
+def assembly_page():
+    return render_template("assembly.html")
+
+
+def _assembly_discount(raw):
+    """Requested minimum discount percent, never below the configured minimum and never 100 or more."""
+    floor = int(getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10))
+    try:
+        pct = int(raw)
+    except (TypeError, ValueError):
+        return floor
+    return min(max(pct, floor), 99)
+
+
+def _meets_discount(listing, pct):
+    """Integer-cents rule: delivered <= (100 - pct)% of market."""
+    decision = listing.get("deal_decision") or {}
+    market, delivered = _cents(decision.get("market_cents")), _cents(decision.get("delivered_cents"))
+    return bool(market and market > 0 and delivered is not None and delivered >= 0
+                and 100 * delivered <= (100 - pct) * market)
+
+
+@app.route("/api/assembly")
+def api_assembly():
+    """Build plan from eligible cached deals plus owned inventory. Never calls eBay unless refresh=1."""
+    import shopping_plan
+    pct = _assembly_discount(request.args.get("discount"))
+    if request.args.get("refresh") == "1":
+        res, at = cached_scan(refresh=True)
+    else:
+        res, at = get_cached_only()
+    listings, errors, reports = res if res is not None else ([], [], [])
+    deals, diagnostics = deal_feed(listings)
+    eligible = sorted((d for d in deals if _meets_discount(d, pct)), key=_rank_key)
+    diagnostics["eligible_at_discount"] = len(eligible)
+    status_counts = {**diagnostics, "eligible": len(eligible)}
+    try:
+        plan = shopping_plan.recommend_build(eligible, inventory.load_inventory())
+    except Exception:
+        app.logger.exception("recommend_build failed")
+        plan = None
+        errors = list(errors) + ["Could not build a shopping plan."]
+    return jsonify({
+        "plan": plan,
+        "listings": eligible,
+        "discount_pct": pct,
+        "min_discount_pct": getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10),
+        "pricing": pricing_health(),
+        "monitoring": monitoring_health(),
+        "feed": feed_status(status_counts, errors, reports, bool(at)),
+        "diagnostics": diagnostics,
+        "scanned_at": at or None,
+        "coverage": reports,
+        "errors": errors,
+    })
 
 
 def _annotate_inventory_matches(listings):
@@ -222,7 +581,7 @@ def _annotate_inventory_matches(listings):
 
 @app.route("/api/deals")
 def api_deals():
-    import ebay_api
+    """The deal feed: eligible, unexpired fixed-price decisions only. Rejections appear only as counts."""
     refresh = request.args.get("refresh") == "1"
     cached_only = request.args.get("cached") == "1"
     if cached_only and not refresh:
@@ -230,50 +589,33 @@ def api_deals():
         if res is not None:
             listings, errors, reports = res
             stale = (time.time() - at) >= config.SCAN_CACHE_SECONDS
-            return jsonify({
-                "listings": _annotate_inventory_matches(listings),
-                "errors": errors,
-                "scanned_at": at,
-                "min_profit": config.MIN_PROFIT,
-                "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
-                "max_high_conf_loss": config.MAX_HIGH_CONF_LOSS,
-                "searches": list(dict.fromkeys([s["name"] for s in config.SEARCHES] + [d.get("search") for d in listings if d.get("search")])),
-                "coverage": reports,
-                "api_usage": ebay_api.get_api_usage(),
-                "cached": True,
-                "stale": stale,
-            })
+            return jsonify(deals_payload(listings, errors, reports, at, cached=True, stale=stale))
     (listings, errors, reports), at = cached_scan(refresh)
-    return jsonify({
-        "listings": _annotate_inventory_matches(listings),
-        "errors": errors,
-        "scanned_at": at,
-        "min_profit": config.MIN_PROFIT,
-        "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
-        "max_high_conf_loss": config.MAX_HIGH_CONF_LOSS,
-        "searches": list(dict.fromkeys([s["name"] for s in config.SEARCHES] + [d.get("search") for d in listings if d.get("search")])),
-        "coverage": reports,
-        "api_usage": ebay_api.get_api_usage(),
-        "cached": False,
-        "stale": False,
-    })
+    return jsonify(deals_payload(listings, errors, reports, at, cached=False, stale=False))
+
+
+@app.route("/api/monitoring")
+@app.route("/api/monitoring/health")
+def api_monitoring():
+    return jsonify({"monitoring": monitoring_health(), "pricing": pricing_health()})
 
 
 @app.route("/api/fast-scan")
 def api_fast_scan():
-    """Run a quick targeted snipe scan (high-velocity GPUs, modern combos, mobos, RAM)
-    and publish results into the shared scan cache."""
+    """Run a quick targeted scan of new listings and publish results into the shared scan cache.
+    Returns only the eligible deals it found, like /api/deals."""
     import ebay_api
     from scanner import scan_fast_lane
     reports = []
     listings, errors = scan_fast_lane(reports=reports)
     if listings:
         merge_into_scan_cache(listings, source="fast_lane")
+    deals, diagnostics = deal_feed(listings)
     return jsonify({
-        "listings": _annotate_inventory_matches(listings),
+        "listings": sorted(_annotate_inventory_matches(deals), key=_rank_key),
         "errors": errors,
         "scanned_at": time.time(),
-        "min_local_flip_profit": config.MIN_LOCAL_FLIP_PROFIT,
+        "diagnostics": diagnostics,
         "searches": [s["name"] for s in config.FAST_LANE_SEARCHES],
         "coverage": reports,
         "api_usage": ebay_api.get_api_usage(),
@@ -344,6 +686,7 @@ def api_evaluate():
         "sales_tax_rate": config.SALES_TAX_RATE,
         "tax_on_shipping": config.TAX_ON_SHIPPING,
         "min_profit": config.MIN_PROFIT,
+        "min_discount_pct": getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10),
     })
 
 
@@ -414,27 +757,134 @@ def inventory_page():
     return render_template("inventory.html")
 
 
+def _stock():
+    """The lifecycle and reservation module, or None while it is not installed."""
+    try:
+        import stock
+    except ImportError:
+        return None
+    return stock
+
+
+def inventory_state(items):
+    """Inventory rows, totals and build ideas, plus lifecycle stages and reservations when stock.py exists."""
+    state = {
+        "items": items,
+        "summary": inventory.summarize_inventory(items),
+        "builds": inventory.suggest_builds(items),
+        "lifecycle": None,
+        "reservations": [],
+        "return_queue": [],
+    }
+    stock = _stock()
+    if stock is None:
+        return state
+    try:
+        if callable(getattr(stock, "lifecycle_summary", None)):
+            state["lifecycle"] = stock.lifecycle_summary(items)
+        if callable(getattr(stock, "list_reservations", None)):
+            state["reservations"] = stock.list_reservations()
+        if callable(getattr(stock, "return_queue", None)):
+            state["return_queue"] = stock.return_queue(items)
+    except Exception:
+        app.logger.exception("Inventory lifecycle summary failed")
+    return state
+
+
+STAGES = ("ordered", "received", "tested", "failed", "returned")
+
+
+@app.route("/api/inventory/<item_id>/stage", methods=["POST"])
+def api_inventory_stage(item_id):
+    """Move units through ordered, received, tested, failed or returned. Releases reservations it invalidates."""
+    stock = _stock()
+    if stock is None or not callable(getattr(stock, "set_stage", None)):
+        return jsonify({"error": "Lifecycle tracking is not available yet."}), 501
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    stage = body.get("stage")
+    if stage not in STAGES:
+        return jsonify({"error": "Choose ordered, received, tested, failed or returned."}), 400
+    qty = body.get("qty")
+    if qty is not None and (isinstance(qty, bool) or not isinstance(qty, int) or qty < 1):
+        return jsonify({"error": "Quantity must be a whole number of 1 or more."}), 400
+    test_result = body.get("test_result")
+    if test_result is not None:
+        if not isinstance(test_result, dict) or test_result.get("status") not in ("pass", "fail"):
+            return jsonify({"error": "test_result must be an object with status pass or fail."}), 400
+        test_result = {
+            "status": test_result["status"],
+            "notes": str(test_result.get("notes") or "")[:400],
+            "tested_at": test_result.get("tested_at") if isinstance(test_result.get("tested_at"), (int, float)) else time.time(),
+        }
+    notes = body.get("notes")
+    if notes is not None and (not isinstance(notes, str) or len(notes) > 2000):
+        return jsonify({"error": "Notes must be text under 2,000 characters."}), 400
+    try:
+        out = stock.set_stage(item_id, stage, qty=qty, test_result=test_result, notes=notes)
+    except KeyError:
+        return jsonify({"error": "Inventory item not found."}), 404
+    except ValueError as e:
+        status = 404 if "not found" in str(e).lower() else 400
+        return jsonify({"error": str(e)}), status
+    if not out:
+        return jsonify({"error": "Inventory item not found."}), 404
+    items = inventory.load_inventory()
+    return jsonify({**(out if isinstance(out, dict) else {}), **inventory_state(items)})
+
+
+@app.route("/api/reservations", methods=["GET", "POST", "DELETE"])
+def api_reservations():
+    """Reserve units for a planned build, all or nothing, so two builds cannot claim the same part."""
+    stock = _stock()
+    if stock is None or not callable(getattr(stock, "reserve", None)):
+        return jsonify({"error": "Reservations are not available yet."}), 501
+    if request.method == "GET":
+        build_key = request.args.get("build_key") or None
+        return jsonify({"reservations": stock.list_reservations(build_key=build_key)})
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object."}), 400
+    try:
+        if request.method == "DELETE":
+            build_key = body.get("build_key") or None
+            reservation_id = body.get("reservation_id") or None
+            if not build_key and not reservation_id:
+                raise ValueError("Name a build_key or reservation_id to release.")
+            released = stock.release(build_key=build_key, reservation_id=reservation_id)
+            return jsonify({"released": released, **inventory_state(inventory.load_inventory())})
+        build_key = body.get("build_key")
+        allocations = body.get("allocations")
+        if not isinstance(build_key, str) or not build_key.strip() or len(build_key) > 200:
+            raise ValueError("Name the build to reserve parts for.")
+        if not isinstance(allocations, list) or not allocations or len(allocations) > 50:
+            raise ValueError("List the parts to reserve.")
+        expires_at = body.get("expires_at")
+        if expires_at is not None and _parse_utc(expires_at) is None:
+            raise ValueError("expires_at must be an ISO date and time.")
+        note = body.get("note") or ""
+        if not isinstance(note, str) or len(note) > 500:
+            raise ValueError("Note must be text under 500 characters.")
+        reservation = stock.reserve(build_key.strip(), allocations, reservation_id=body.get("reservation_id"),
+                                    expires_at=expires_at, note=note)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"reservation": reservation, **inventory_state(inventory.load_inventory())}), 201
+
+
 @app.route("/api/inventory", methods=["GET", "POST"])
 def api_inventory():
     if request.method == "GET":
         items = inventory.load_inventory()
-        return jsonify({
-            "items": items,
-            "summary": inventory.summarize_inventory(items),
-            "builds": inventory.suggest_builds(items),
-        })
+        return jsonify(inventory_state(items))
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"error": "Send a JSON object."}), 400
     try:
         created = inventory.add_item(body)
         items = inventory.load_inventory()
-        return jsonify({
-            "item": created,
-            "items": items,
-            "summary": inventory.summarize_inventory(items),
-            "builds": inventory.suggest_builds(items),
-        }), 201
+        return jsonify({"item": created, **inventory_state(items)}), 201
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -442,14 +892,23 @@ def api_inventory():
 @app.route("/api/inventory/<item_id>", methods=["PUT", "DELETE"])
 def api_inventory_item(item_id):
     if request.method == "DELETE":
-        if not inventory.delete_item(item_id):
+        try:
+            deleted = inventory.delete_item(item_id)
+        except inventory.ReservedItemError as e:
+            return jsonify({
+                "error": str(e),
+                "code": "reserved",
+                "item_id": e.item_id,
+                "reservations": [
+                    {"reservation_id": r.get("id"), "build_key": r.get("build_key"),
+                     "qty": int(r.get("qty") or 0), "expires_at": r.get("expires_at")}
+                    for r in e.holds
+                ],
+            }), 409
+        if not deleted:
             return jsonify({"error": "Inventory item not found."}), 404
         items = inventory.load_inventory()
-        return jsonify({
-            "items": items,
-            "summary": inventory.summarize_inventory(items),
-            "builds": inventory.suggest_builds(items),
-        })
+        return jsonify(inventory_state(items))
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"error": "Send a JSON object."}), 400
@@ -458,12 +917,7 @@ def api_inventory_item(item_id):
         if not updated:
             return jsonify({"error": "Inventory item not found."}), 404
         items = inventory.load_inventory()
-        return jsonify({
-            "item": updated,
-            "items": items,
-            "summary": inventory.summarize_inventory(items),
-            "builds": inventory.suggest_builds(items),
-        })
+        return jsonify({"item": updated, **inventory_state(items)})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -475,10 +929,24 @@ def api_inventory_recommendations():
     listings = cached[0] if cached else []
     if not listings and request.args.get("scan") == "1":
         (listings, _, _), _ = cached_scan(refresh=False)
+    # Purchases come only from eligible deals, so the shelf never recommends a listing the feed rejected.
+    deals, diagnostics = deal_feed(listings)
+    plan = None
+    try:
+        import build_planner
+        if callable(getattr(build_planner, "plan_builds", None)):
+            plan = build_planner.plan_builds(items, deals)
+    except ImportError:
+        pass
+    except Exception:
+        app.logger.exception("Build plan failed")
     return jsonify({
+        "plan": plan,
         "builds": inventory.suggest_builds(items),
-        "purchases": inventory.suggest_purchases(items, listings),
+        "purchases": inventory.suggest_purchases(items, deals) if deals else [],
         "scan_loaded": bool(listings),
+        "eligible_deals": diagnostics["eligible"],
+        "min_discount_pct": getattr(config, "DEAL_MIN_DISCOUNT_PCT", 10),
     })
 
 
@@ -651,7 +1119,9 @@ def api_alerts_check():
     listings = res[0] if res else []
     if not listings:
         (listings, _, _), _ = cached_scan(refresh=False)
-    outcome = alerts.check_and_send_alerts(listings)
+    # Alerts see the same eligible set as the feed, so they cannot disagree with it.
+    deals, _ = deal_feed(listings)
+    outcome = alerts.check_and_send_alerts(deals)
     return jsonify(outcome)
 
 
@@ -671,11 +1141,7 @@ def api_builds():
             "build": created,
             "builds": builds,
             "summary": inventory.summarize_builds(builds),
-            "inventory": {
-                "items": items,
-                "summary": inventory.summarize_inventory(items),
-                "builds": inventory.suggest_builds(items),
-            },
+            "inventory": inventory_state(items),
         }), 201
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -691,11 +1157,7 @@ def api_build_item(build_id):
         return jsonify({
             "builds": builds,
             "summary": inventory.summarize_builds(builds),
-            "inventory": {
-                "items": items,
-                "summary": inventory.summarize_inventory(items),
-                "builds": inventory.suggest_builds(items),
-            },
+            "inventory": inventory_state(items),
         })
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
@@ -710,22 +1172,17 @@ def api_build_item(build_id):
             "build": updated,
             "builds": builds,
             "summary": inventory.summarize_builds(builds),
-            "inventory": {
-                "items": items,
-                "summary": inventory.summarize_inventory(items),
-                "builds": inventory.suggest_builds(items),
-            },
+            "inventory": inventory_state(items),
         })
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
 
 if __name__ == "__main__":
+    # Monitoring and alert delivery run in their own supervised process: `python deal_worker.py`.
+    # This web process only reads its health through alerts.worker_health().
+    # start_background_poller does nothing unless DEAL_WORKER_IN_PROCESS=1.
+    alerts.start_background_poller()
     debug_mode = os.getenv("FLASK_DEBUG") == "1"
-    is_reloader_child = os.getenv("WERKZEUG_RUN_MAIN") == "true"
-    poller_disabled = os.getenv("DISABLE_BACKGROUND_POLLER") == "1"
-    should_poll = not poller_disabled and (os.getenv("ENABLE_BACKGROUND_POLLER") == "1" or alerts.alerts_configured())
-    if should_poll and (not debug_mode or is_reloader_child):
-        alerts.start_background_poller(cached_scan, on_listings=merge_into_scan_cache)
     # FLASK_DEBUG=1 turns on auto-reload and the in-browser debugger. Keep it off on shared networks.
     app.run(debug=debug_mode)

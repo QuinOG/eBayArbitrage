@@ -3,6 +3,7 @@
 <head>
   <title>Inventory | PC Deal Desk</title>
 {% include "_head.html" %}
+  <link rel="stylesheet" href="/static/aluminum-inventory.css">
 </head>
 <body>
 {% set active = 'inventory' %}
@@ -70,6 +71,8 @@
         </label>
         <div class="cat-filter" id="cat-filter" role="group" aria-label="Category"></div>
       </div>
+      <div id="lifecycle-strip" class="lifecycle-strip" hidden></div>
+      <div id="return-queue" class="notice" role="status" hidden></div>
       <div id="inv-list"></div>
       <div id="top-build"></div>
     </section>
@@ -77,11 +80,13 @@
     <section id="panel-builds" class="tab-panel" role="tabpanel" aria-labelledby="tab-builds" hidden>
       <div class="panel-toolbar"><p class="eyebrow">Complete PCs you could build around parts you already own.</p></div>
       <div id="builds-list"></div>
+      <div id="reservations-list"></div>
     </section>
 
     <section id="panel-matches" class="tab-panel" role="tabpanel" aria-labelledby="tab-matches" hidden>
       <div class="panel-toolbar"><p class="eyebrow" id="purchases-meta">Match against the latest eBay scan to find listings that fill your missing slots.</p></div>
       <div id="purchases-list"></div>
+      <div id="plan-next"></div>
     </section>
 
     <section id="panel-ledger" class="tab-panel" role="tabpanel" aria-labelledby="tab-ledger" hidden>

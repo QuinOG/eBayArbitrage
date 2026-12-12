@@ -30,10 +30,14 @@ test('unknown scanner shipping stays unknown until the buyer enters a cost',asyn
 });
 
 test('theme preference persists across scanner and desk navigation',async({page})=>{
-  await page.goto('/scanner');
+  await page.goto('/scanner/advanced');
   await expect(page.locator('#coverage')).toContainText('search complete');
-  await expect(page.locator('#min_profit')).toHaveValue('20');
+  await expect(page.locator('#min_discount')).toHaveValue('10');
+  await expect(page.locator('#sort_by')).toHaveValue('match');
   await expect(page.locator('#search-filters input[value="Combo"]')).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+  await page.getByRole('button',{name:'Switch to dark'}).click();
+  await page.reload();
   await page.getByRole('button',{name:'Switch to light'}).click();
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');

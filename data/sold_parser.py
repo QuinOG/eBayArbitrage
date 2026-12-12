@@ -374,6 +374,8 @@ def main(paths, kind="cpu"):
             bm, why = classify_fn(s)
             if why == "ok" and s["date"] < cutoff:
                 why = f"older than {DAYS} days"
+            if why == "ok" and s["format"] == "best_offer":
+                why = "accepted offer, price paid unknown"  # the page shows the asking price, not the sale
             reasons[why] = reasons.get(why, 0) + 1
             total = round(s["price"] + s["shipping"], 2) if s["shipping"] is not None else None
             w.writerow([s["date"].date(), bm[0] if bm else "", bm[1] if bm else "", s["price"],
@@ -383,8 +385,7 @@ def main(paths, kind="cpu"):
 
     rows = []
     for (brand, model), items in groups.items():
-        clean = [t for s, t in items if s["format"] != "best_offer"]
-        use = clean if len(clean) >= MIN_SALES else [t for _, t in items]
+        use = [t for _, t in items]  # best offers were already set aside above
         rows.append(dict(
             brand=brand, model=model,
             value=round(statistics.median(use), 2),

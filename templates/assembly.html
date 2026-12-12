@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Scanner | PC Deal Desk</title>
+{% include "_head.html" %}
+<link rel="stylesheet" href="/static/assembly.css">
+<script defer src="/static/assembly.js"></script>
+</head>
+<body class="scanner-app">
+{% set active = 'scanner' %}
+{% include "_header.html" %}
+<main class="scanner-work">
+<div class="scan-top">
+<h1>Live deals</h1>
+<span id="updated"></span>
+<div class="scan-filters">
+<select aria-label="Part type" id="filter"><option value="">All parts</option><option value="gpu">Graphics cards</option><option value="cpu">Processors</option><option value="mobo">Motherboards</option><option value="ram">Memory</option></select>
+<select id="threshold" aria-label="Minimum discount"><option value="10">10%+ below market</option><option value="15">15%+ below market</option><option value="20">20%+ below market</option><option value="25">25%+ below market</option></select>
+<select id="order" aria-label="Sort by"><option value="match">Best fit</option><option value="discount">Biggest discount</option><option value="price">Lowest price</option><option value="new">Newest</option></select>
+</div></div>
+<div id="results"></div>
+<div id="message" role="status"></div>
+<div class="scan-tools">
+<select aria-label="Data source" id="mode"><option value="live">Live eBay</option><option value="sample">Sample deals</option></select>
+<button class="btn" type="button" id="refresh" data-hotkey="r">Scan now</button>
+<a href="/scanner/advanced">Advanced scanner</a>
+</div>
+</main>
+<dialog id="costs"><form id="costForm">
+<h2>Build costs</h2><p>Sample estimates in USD. Changes stay in this tab.</p>
+<label>Expected local sale<input id="sale" type="number" min="0" max="100000" step=".01" required></label>
+<label>Owned DDR4 kit<input id="kit" type="number" min="0" max="100000" step=".01" required></label>
+<label>Case, new PSU, SSD and other costs<input id="extras" type="number" min="0" max="100000" step=".01" required></label>
+<div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary">Update estimates</button></div>
+</form></dialog>
+</body></html>

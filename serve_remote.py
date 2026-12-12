@@ -3,7 +3,6 @@
 import argparse
 import hmac
 import json
-import os
 
 from werkzeug.wrappers import Request, Response
 
@@ -50,13 +49,11 @@ def main():
     args = parser.parse_args()
     with open(args.credentials_file, encoding="utf-8") as source:
         credentials = json.load(source)
-    from app import app, cached_scan, merge_into_scan_cache
-    import alerts
+    from app import app
     from waitress import serve
 
-    if alerts.alerts_configured() and os.getenv("DISABLE_BACKGROUND_POLLER") != "1":
-        alerts.start_background_poller(cached_scan, on_listings=merge_into_scan_cache)
-
+    # Monitoring and alert delivery run in their own process: `python deal_worker.py`.
+    # Serving the preview never starts a poller. See docs/monitoring.md.
     application = PrivatePreview(app, credentials.get("username"), credentials.get("password"))
     # Only the authenticated entry point is tunneled. Keep the origin on loopback.
     serve(application, host="127.0.0.1", port=args.port, threads=8, max_request_body_size=1024 * 1024)

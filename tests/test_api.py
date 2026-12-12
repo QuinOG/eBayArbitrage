@@ -54,7 +54,10 @@ class ApiTest(unittest.TestCase):
             self.client.get("/api/deals")
         self.assertEqual(first["coverage"][0]["analyzed"], 1)
         self.assertFalse(first["coverage"][0]["complete"])
-        self.assertEqual(first["listings"][0]["title"], "Example combo")
+        # A row with no deal decision never reaches the feed. It shows up only as a count.
+        self.assertEqual(first["listings"], [])
+        self.assertEqual(first["diagnostics"]["undecided"], 1)
+        self.assertEqual(first["feed"]["state"], "scan_incomplete")
         self.assertEqual(scan.call_count, 2)
 
     def test_price_cpu(self):

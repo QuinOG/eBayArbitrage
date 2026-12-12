@@ -12,20 +12,96 @@ Stores owned parts in data/inventory.json and builds in data/builds.json:
      calibrate local_flip.py sale baselines).
 """
 
+import hashlib
 import json
 import math
 import os
 import re
+import tempfile
 import threading
 import time
 import uuid
+from datetime import date, datetime, timezone
 
 import compat
 import local_flip
 
 INVENTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "inventory.json")
 BUILDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "builds.json")
-_LOCK = threading.RLock()
+
+
+class _InventoryLock:
+    """
+    Reentrant lock that also holds an OS file lock, so the web server and a
+    separate worker process cannot interleave inventory read-modify-write
+    cycles (for example two processes reserving the same GPU).
+    """
+
+    def __init__(self, timeout=30.0):
+        self._rlock = threading.RLock()
+        self._depth = 0
+        self._fh = None
+        self._timeout = timeout
+        key = hashlib.sha1(os.path.dirname(INVENTORY_FILE).encode("utf-8")).hexdigest()[:12]
+        self.lock_path = os.path.join(tempfile.gettempdir(), f"ebayarb-inventory-{key}.lock")
+
+    def _acquire_file(self):
+        fh = open(self.lock_path, "a+b")
+        deadline = time.monotonic() + self._timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._fh = fh
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    fh.close()
+                    raise TimeoutError("Inventory is locked by another process.")
+                time.sleep(0.02)
+
+    def _release_file(self):
+        fh, self._fh = self._fh, None
+        if fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+    def __enter__(self):
+        self._rlock.acquire()
+        try:
+            if self._depth == 0:
+                self._acquire_file()
+        except BaseException:
+            self._rlock.release()
+            raise
+        self._depth += 1
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        try:
+            if self._depth == 0:
+                self._release_file()
+        finally:
+            self._rlock.release()
+        return False
+
+
+_LOCK = _InventoryLock()
 
 CATEGORIES = ("ram", "cpu", "mobo", "gpu", "storage", "psu", "case", "cooler", "other")
 ITEM_STATUSES = ("available", "in_build", "sold")
@@ -40,6 +116,209 @@ CATEGORY_LABELS = {
     "cooler": "Cooler",
     "other": "Other",
 }
+
+# Physical lifecycle of a stock row, orthogonal to `status`
+# (available -> in_build [installed] -> sold). Reserved units are tracked in
+# item["reservations"]; see stock.py for the transactional API.
+STAGES = ("ordered", "received", "tested", "failed", "returned")
+DEFAULT_STAGE = "received"
+# Stages whose units can be planned into new builds from the shelf.
+PLANNABLE_STAGES = ("received", "tested")
+_SPEC_OVERRIDE_KEYS = set(compat.SPEC_KEYS)
+
+
+def parse_utc_iso(value):
+    """Parse an ISO-8601 timestamp that is explicitly UTC ('Z' or +00:00). Return aware datetime or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None or dt.utcoffset() != timezone.utc.utcoffset(None):
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def _now_utc(now=None):
+    if now is None:
+        return datetime.now(timezone.utc)
+    if isinstance(now, (int, float)):
+        return datetime.fromtimestamp(now, tz=timezone.utc)
+    return now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+
+
+def listing_recommendable(listing, now=None):
+    """
+    Gate for every inventory-driven eBay recommendation.
+
+    A listing qualifies only when listing["deal_decision"]["eligible"] is True
+    and deal_decision["expires_at"] is an ISO-8601 UTC timestamp in the future.
+    Returns (ok: bool, reason: str).
+    """
+    dd = (listing or {}).get("deal_decision")
+    if not isinstance(dd, dict):
+        return False, "No deal decision."
+    if dd.get("eligible") is not True:
+        return False, "Deal decision is not eligible."
+    expires = parse_utc_iso(dd.get("expires_at"))
+    if expires is None:
+        return False, "Deal decision expiry is missing or not ISO-8601 UTC."
+    if expires <= _now_utc(now):
+        return False, "Deal decision expired."
+    return True, ""
+
+
+def active_reservations(item, now=None):
+    """Unexpired reservation lines on an inventory row."""
+    out = []
+    current = None
+    for r in (item or {}).get("reservations") or []:
+        exp = r.get("expires_at")
+        if exp:
+            current = current or _now_utc(now)
+            parsed = parse_utc_iso(exp)
+            if parsed is not None and parsed <= current:
+                continue
+        out.append(r)
+    return out
+
+
+def reserved_quantity(item, exclude_build_key=None, now=None):
+    return sum(
+        int(r.get("qty") or 0)
+        for r in active_reservations(item, now)
+        if exclude_build_key is None or r.get("build_key") != exclude_build_key
+    )
+
+
+def free_quantity(item, exclude_build_key=None, now=None):
+    """Units on an available row that no active reservation holds."""
+    if (item.get("status") or "available") != "available":
+        return 0
+    return max(0, int(item.get("quantity") or 0) - reserved_quantity(item, exclude_build_key, now))
+
+
+def usable_stock(items, stages=PLANNABLE_STAGES, now=None):
+    """
+    Copies of shelf rows that new builds may use: status available, a plannable
+    stage, and quantity reduced to the unreserved units. Rows with no free
+    units are dropped.
+    """
+    out = []
+    for it in items or []:
+        if (it.get("stage") or DEFAULT_STAGE) not in stages:
+            continue
+        free = free_quantity(it, now=now)
+        if free <= 0:
+            continue
+        view = dict(it)
+        view["quantity"] = free
+        out.append(view)
+    return out
+
+
+def compat_part(item):
+    """Inventory row -> part dict for compat.check_build (includes spec overrides)."""
+    part = {
+        "name": item.get("name") or "",
+        "platform": item.get("platform") or "",
+        "ram_type": item.get("ram_type") or "",
+        "capacity_gb": item.get("capacity_gb"),
+        "quantity": item.get("quantity"),
+        "specs": dict(item.get("specs") or {}),
+    }
+    return part
+
+
+def _normalize_specs(raw):
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if k not in _SPEC_OVERRIDE_KEYS or v in (None, ""):
+            continue
+        if isinstance(v, (str, int, float, bool)):
+            out[k] = v.strip()[:80] if isinstance(v, str) else v
+        elif isinstance(v, (list, tuple)):
+            out[k] = [x for x in v if isinstance(x, (str, int, float))][:12]
+        elif isinstance(v, dict):
+            out[k] = {str(a)[:20]: b for a, b in list(v.items())[:6] if isinstance(b, (int, float, str))}
+    return out
+
+
+def _normalize_reservations(raw):
+    out = []
+    for r in raw or []:
+        if not isinstance(r, dict) or not r.get("build_key"):
+            continue
+        try:
+            qty = int(r.get("qty") or 0)
+        except (TypeError, ValueError):
+            continue
+        if qty < 1:
+            continue
+        out.append({
+            "id": str(r.get("id") or uuid.uuid4().hex[:12]),
+            "build_key": str(r["build_key"])[:80],
+            "qty": qty,
+            "created_at": r.get("created_at") or time.time(),
+            "expires_at": r.get("expires_at") or None,
+            "note": str(r.get("note") or "")[:200],
+        })
+    return out
+
+
+def _normalize_lifecycle(body):
+    stage = str(body.get("stage") or DEFAULT_STAGE).strip().lower()
+    if stage not in STAGES:
+        raise ValueError(f"Stage must be one of: {', '.join(STAGES)}.")
+    deadline = body.get("return_deadline") or None
+    if deadline:
+        try:
+            date.fromisoformat(str(deadline)[:10])
+        except ValueError:
+            raise ValueError("Return deadline must be a YYYY-MM-DD date.")
+        deadline = str(deadline)[:10]
+    purchase_date = body.get("purchase_date") or None
+    if purchase_date:
+        try:
+            date.fromisoformat(str(purchase_date)[:10])
+        except ValueError:
+            raise ValueError("Purchase date must be a YYYY-MM-DD date.")
+        purchase_date = str(purchase_date)[:10]
+    test = body.get("test_result")
+    if isinstance(test, dict) and test.get("status") in ("pass", "fail"):
+        test = {
+            "status": test["status"],
+            "notes": str(test.get("notes") or "")[:400],
+            "tested_at": test.get("tested_at") or time.time(),
+        }
+    else:
+        test = None
+    market_value = body.get("market_value")
+    if market_value in (None, ""):
+        market_value = None
+    else:
+        try:
+            market_value = round(float(market_value), 2)
+        except (TypeError, ValueError):
+            raise ValueError("Market value must be a number.")
+        if not math.isfinite(market_value) or market_value < 0:
+            raise ValueError("Market value must be a finite number of 0 or more.")
+    return {
+        "stage": stage,
+        "purchase_date": purchase_date,
+        "return_deadline": deadline,
+        "test_result": test,
+        "market_value": market_value,
+        "source_listing_id": str(body.get("source_listing_id") or "")[:64] or None,
+        "specs": _normalize_specs(body.get("specs")),
+        "reservations": _normalize_reservations(body.get("reservations")),
+    }
 
 
 def detect_specs(category, name, explicit_platform="", explicit_ram_type="", explicit_capacity_gb=None):
@@ -190,6 +469,7 @@ def normalize_item(body, existing_id=None):
         "build_id": body.get("build_id") or None,
         "notes": notes,
         "added_at": body.get("added_at") or time.time(),
+        **_normalize_lifecycle(body),
     }
 
 
@@ -229,6 +509,8 @@ def update_item(item_id, body, path=None):
                     if "capacity_gb" not in body or body.get("capacity_gb") in (None, ""):
                         merged["capacity_gb"] = None
                 for k, v in body.items():
+                    if k == "reservations":
+                        continue  # only stock.reserve/release may change reservations
                     if k == "platform" and name_changed and str(v or "").strip().upper() == str(cur.get("platform") or "").strip().upper() and cur.get("platform_source", "auto") != "manual":
                         continue
                     merged[k] = v
@@ -237,18 +519,45 @@ def update_item(item_id, body, path=None):
                 elif "platform" in body and not str(body.get("platform") or "").strip():
                     merged["platform_source"] = "auto"
                 updated = normalize_item(merged, existing_id=item_id)
+                held = reserved_quantity(updated)
+                if held and (updated["quantity"] < held or updated["status"] != "available"):
+                    raise ValueError(f"{held} unit(s) of '{updated['name']}' are reserved. Release the reservation first.")
                 items[idx] = updated
                 save_inventory(items, path)
                 return updated
     return None
 
 
-def delete_item(item_id, path=None):
+class ReservedItemError(ValueError):
+    """Raised when a row still carries active reservation holds."""
+
+    def __init__(self, item, holds):
+        self.item_id = item.get("id")
+        self.holds = holds
+        held = sum(int(r.get("qty") or 0) for r in holds)
+        builds = sorted({str(r.get("build_key") or "") for r in holds if r.get("build_key")})
+        names = ", ".join(f'"{b}"' for b in builds) or "a build"
+        super().__init__(
+            f"{held} unit(s) of '{item.get('name')}' are reserved for {names}. "
+            "Release the reservation first, then remove the part."
+        )
+
+
+def delete_item(item_id, path=None, now=None):
+    """
+    Remove one row. Returns False when the row does not exist.
+    Raises ReservedItemError, and writes nothing, while the row has an
+    active reservation. Expired holds do not block removal.
+    """
     with _LOCK:
         items = load_inventory(path)
-        kept = [it for it in items if it["id"] != item_id]
-        if len(kept) == len(items):
+        target = next((it for it in items if it.get("id") == item_id), None)
+        if target is None:
             return False
+        holds = active_reservations(target, now)
+        if holds:
+            raise ReservedItemError(target, holds)
+        kept = [it for it in items if it.get("id") != item_id]
         save_inventory(kept, path)
     return True
 
@@ -337,8 +646,10 @@ def _attach_support_parts(by_cat, min_psu_w, owned_list, owned_ids, owned_cost, 
 
 
 def suggest_builds(items):
-    """Generate actionable, hardware-compatible local-flip PC build plans from available shelf parts."""
-    avail = available_items(items)
+    """Generate actionable, hardware-compatible local-flip PC build plans from available shelf parts.
+
+    Uses only received/tested, unreserved units (see usable_stock)."""
+    avail = usable_stock(items)
     if not avail:
         return []
 
@@ -720,6 +1031,7 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
     owned_used_cost = 0.0
     extra_cash_needed = 0.0
     covered = set(listing_parts)
+    owned = {}
     missing_list = lf.get("missing_for_build") or []
 
     for m in missing_list:
@@ -734,6 +1046,7 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
             if match:
                 owned_used_cost += float(match.get("unit_cost") or 0.0)
                 covered.add("cpu")
+                owned["cpu"] = match
                 continue
         elif part == "mobo":
             match = next(
@@ -744,6 +1057,7 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
             if match:
                 owned_used_cost += float(match.get("unit_cost") or 0.0)
                 covered.add("mobo")
+                owned["mobo"] = match
                 continue
         elif part == "ram":
             match = next(
@@ -755,11 +1069,13 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
                 sticks = min(2, match["quantity"])
                 owned_used_cost += float(match.get("unit_cost") or 0.0) * sticks
                 covered.add("ram")
+                owned["ram"] = {**match, "quantity": sticks}
                 continue
         elif part == "gpu" and avail_by_cat.get("gpu"):
             g = avail_by_cat["gpu"][0]
             owned_used_cost += float(g.get("unit_cost") or 0.0)
             covered.add("gpu")
+            owned["gpu"] = g
             continue
         elif part == "platform_bundle":
             # Substitute individual owned CPU / Mobo / RAM against a standalone GPU listing.
@@ -771,26 +1087,31 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
                 owned_used_cost += float(c_match.get("unit_cost") or 0.0)
                 bundle_rem -= local_flip.PART_COMPLETION_COSTS.get(f"cpu_{target_platform}", 88.0)
                 covered.add("cpu")
+                owned["cpu"] = c_match
             if m_match:
                 owned_used_cost += float(m_match.get("unit_cost") or 0.0)
                 bundle_rem -= local_flip.PART_COMPLETION_COSTS.get(f"mobo_{target_platform}", 74.0)
                 covered.add("mobo")
+                owned["mobo"] = m_match
             if r_match:
                 sticks = min(2, r_match["quantity"])
                 owned_used_cost += float(r_match.get("unit_cost") or 0.0) * sticks
                 bundle_rem -= local_flip.PART_COMPLETION_COSTS["ram_16_ddr4"]
                 covered.add("ram")
+                owned["ram"] = {**r_match, "quantity": sticks}
             extra_cash_needed += max(0.0, bundle_rem)
             continue
         elif part in ("storage", "case", "cooler") and avail_by_cat.get(part):
             it = avail_by_cat[part][0]
             owned_used_cost += float(it.get("unit_cost") or 0.0)
             covered.add(part)
+            owned[part] = it
             continue
         elif part == "psu" and avail_by_cat.get("psu"):
             it = avail_by_cat["psu"][0]
             owned_used_cost += float(it.get("unit_cost") or 0.0)
             covered.add("psu")
+            owned["psu"] = it
             continue
         extra_cash_needed += est_c
 
@@ -805,15 +1126,37 @@ def _shelf_adjusted_economics(listing, lf, avail_by_cat, target_platform, target
         "shelf_total_cost": shelf_total_cost,
         "shelf_local_profit": shelf_profit,
         "all_core_covered": all_core_covered,
+        "owned_matches": owned,
     }
 
 
-def suggest_purchases(items, scanned_listings, limit=12, triage_state=None):
+def _listing_fit(listing, owned_matches):
+    """compat.check_build over the listing's admitted parts plus the owned parts it pairs with."""
+    parts = {}
+    for p in listing.get("parts") or []:
+        cat = p.get("part")
+        if cat in compat.BUILD_CATEGORIES and p.get("model") and cat not in parts:
+            parts[cat] = {"name": p["model"], "specs": p.get("specs") or {}}
+    for cat, it in (owned_matches or {}).items():
+        if cat not in parts:
+            parts[cat] = compat_part(it)
+    return compat.check_build(parts, required=compat.CORE_CATEGORIES)
+
+
+def suggest_purchases(items, scanned_listings, limit=12, triage_state=None, now=None):
     """
     Cross-reference available owned inventory against live scanned eBay listings
     using compat.py and shelf-aware local_flip economics.
+
+    Only listings that pass listing_recommendable() are considered:
+    deal_decision.eligible must be True and deal_decision.expires_at must be an
+    unexpired ISO-8601 UTC timestamp. Only received/tested, unreserved stock is used.
+
+    completes_build is True only when all four core slots are covered AND every
+    core compatibility check fits (compat.check_build). core_covered keeps the
+    slot-coverage meaning; fit_status / fit_checks carry the per-constraint result.
     """
-    avail = available_items(items)
+    avail = usable_stock(items, now=now)
     if not avail or not scanned_listings:
         return []
 
@@ -850,6 +1193,8 @@ def suggest_purchases(items, scanned_listings, limit=12, triage_state=None):
 
     matches = []
     for d in scanned_listings:
+        if not listing_recommendable(d, now)[0]:
+            continue
         if d.get("confidence") == "none":
             continue
         iid = d.get("item_id") or d.get("listing_url") or d.get("title")
@@ -938,7 +1283,11 @@ def suggest_purchases(items, scanned_listings, limit=12, triage_state=None):
             target_ddr=l_ddr or (next(iter(owned_ram_types), "") if owned_ram_types else ""),
         )
         local_profit = shelf["shelf_local_profit"] if lf.get("applicable") else float(lf.get("local_profit") or 0.0)
-        completes_build = bool(shelf["all_core_covered"])
+        core_covered = bool(shelf["all_core_covered"])
+        fit = _listing_fit(d, shelf["owned_matches"])
+        if fit["status"] == compat.CONFLICT:
+            continue
+        completes_build = core_covered and fit["verified"]
         if completes_build:
             fit_score += 25
 
@@ -967,6 +1316,10 @@ def suggest_purchases(items, scanned_listings, limit=12, triage_state=None):
             "max_buy_price": lf.get("max_item_price", lf.get("max_buy_price", 0.0)),
             "max_offer_price": lf.get("max_offer_price", 0.0),
             "completes_build": completes_build,
+            "core_covered": core_covered,
+            "fit_status": fit["status"],
+            "fit_checks": fit["checks"],
+            "deal_decision": d.get("deal_decision"),
             "confidence": d.get("confidence", "low"),
             "post_date": d.get("post_date", ""),
             "reasons": reasons,
@@ -1020,11 +1373,15 @@ def _normalize_allocations(raw):
     return out
 
 
-def allocate_inventory_for_build(build_id, allocations, inv_path=None):
+def allocate_inventory_for_build(build_id, allocations, inv_path=None, reservation_key=None):
     """
-    Reserve specified shelf quantities into `in_build` status linked to `build_id`.
+    Move specified shelf quantities into `in_build` status linked to `build_id`.
+    Units held by another build's reservation cannot be taken. Units reserved
+    under `reservation_key` (default: build_id) may be used; use
+    stock.commit() to consume a reservation.
     Returns (allocated_item_ids, total_parts_cost, summary_parts_list).
     """
+    own_key = reservation_key or build_id
     allocs = _normalize_allocations(allocations)
     if not allocs:
         return [], 0.0, []
@@ -1038,6 +1395,9 @@ def allocate_inventory_for_build(build_id, allocations, inv_path=None):
                 raise ValueError(f"Inventory item '{req['id']}' is not available.")
             if cur["quantity"] < req["qty"]:
                 raise ValueError(f"Only {cur['quantity']} of '{cur['name']}' available.")
+            free = free_quantity(cur, exclude_build_key=own_key)
+            if free < req["qty"]:
+                raise ValueError(f"Only {free} of '{cur['name']}' are unreserved.")
 
         allocated_ids = []
         total_cost = 0.0
@@ -1047,6 +1407,18 @@ def allocate_inventory_for_build(build_id, allocations, inv_path=None):
             idx = next(i for i, it in enumerate(new_items) if it["id"] == req["id"])
             cur = new_items[idx]
             qty = req["qty"]
+            # Consume this build's own reservation on the row first.
+            remaining = qty
+            kept = []
+            for r in cur.get("reservations") or []:
+                if remaining > 0 and r.get("build_key") == own_key:
+                    take = min(remaining, int(r.get("qty") or 0))
+                    remaining -= take
+                    if int(r["qty"]) - take > 0:
+                        kept.append({**r, "qty": int(r["qty"]) - take})
+                    continue
+                kept.append(r)
+            cur["reservations"] = kept
             total_cost += qty * float(cur.get("unit_cost") or 0.0)
             names.append(f"{qty}x {cur['name']}" if qty > 1 else cur["name"])
             if cur["quantity"] == qty:
@@ -1061,6 +1433,7 @@ def allocate_inventory_for_build(build_id, allocations, inv_path=None):
                     "quantity": qty,
                     "status": "in_build",
                     "build_id": build_id,
+                    "reservations": [],
                 }
                 new_items.insert(0, split)
                 allocated_ids.append(split["id"])
@@ -1138,6 +1511,12 @@ def normalize_build(body, existing_id=None):
         days_to_sell = max(0, round((float(sold_at) - ref_start) / 86400.0, 1))
 
     inv_ids = [str(x) for x in (body.get("inventory_item_ids") or []) if x]
+    try:
+        labor_hours = float(body.get("labor_hours") or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError("Labor hours must be a number of 0 or more.")
+    if not math.isfinite(labor_hours) or labor_hours < 0:
+        raise ValueError("Labor hours must be a finite number of 0 or more.")
     return {
         "id": existing_id or ("bld-" + uuid.uuid4().hex[:8]),
         "name": name,
@@ -1156,6 +1535,10 @@ def normalize_build(body, existing_id=None):
         "listed_at": listed_at,
         "sold_at": sold_at,
         "days_to_sell": days_to_sell,
+        # Calibration evidence for local_flip.estimate_local_sale_range.
+        "region": str(body.get("region") or "").strip()[:60],
+        "condition": str(body.get("condition") or "").strip().lower()[:40],
+        "labor_hours": round(labor_hours, 2),
     }
 
 

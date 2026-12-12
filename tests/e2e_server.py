@@ -152,6 +152,11 @@ def main():
         prices.PRICES[key] = {"value": value, "sales": 10, "confidence": "high", "kind": "exact"}
 
     import app as app_module
+    import inventory
+
+    # Inventory pages read and write the shelf; keep them off data/inventory.json.
+    inventory.INVENTORY_FILE = os.path.join(scratch, "inventory.json")
+    inventory.BUILDS_FILE = os.path.join(scratch, "builds.json")
 
     flask_app = app_module.app
 

@@ -4,6 +4,7 @@ import unittest
 
 import active_bin
 import inventory
+from tests.inventory_fixtures import with_decision
 
 
 class TestActiveBinAlgorithm(unittest.TestCase):
@@ -81,7 +82,9 @@ class TestInventoryAndRecommendations(unittest.TestCase):
                 "parts": [{"part": "cpu"}, {"part": "mobo"}],
                 "flags": ["Listing says the RAM isn't included. Counted as $0."],
             }]
-            recs = inventory.suggest_purchases(items, listings)
+            # Without an eligible, unexpired deal decision nothing is recommended.
+            self.assertEqual(inventory.suggest_purchases(items, listings), [])
+            recs = inventory.suggest_purchases(items, [with_decision(listings[0])])
             self.assertEqual(len(recs), 1)
             self.assertIn("DDR4", recs[0]["reasons"][0])
 

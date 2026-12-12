@@ -15,6 +15,18 @@
   let ledgerBuilds = [];
   let query = "";
   let category = "all";
+  let stockReady = false;   // true once the server reports lifecycle data (stock.py installed)
+  let reservations = [];
+
+  const STAGE_LABELS = { ordered: "Ordered", received: "Received, untested", tested: "Tested", failed: "Failed test", returned: "Returned" };
+  // Mirrors stock._TRANSITIONS. The server re-checks every move.
+  const NEXT_STAGES = {
+    ordered: [["received", "Mark received"], ["returned", "Mark returned"]],
+    received: [["tested", "Passed bench test"], ["failed", "Failed bench test"], ["returned", "Mark returned"]],
+    tested: [["failed", "Failed bench test"], ["returned", "Mark returned"]],
+    failed: [["returned", "Mark returned"]],
+    returned: [],
+  };
 
   // ------------------------------------------------------------------
   // Tabs (ARIA tab pattern: arrows, Home and End move between tabs)
@@ -29,6 +41,8 @@
     });
     if (focus) tab.focus();
   }
+  if (location.hash === "#ledger") selectTab($("tab-ledger"));
+  if (location.hash === "#builds") selectTab($("tab-builds"));
   tabs.forEach((tab, i) => {
     tab.addEventListener("click", () => selectTab(tab));
     tab.addEventListener("keydown", e => {
@@ -154,10 +168,17 @@
       <tbody>${items.map(it => {
         const st = it.status || "available";
         const stTag = st === "in_build" ? " · In build" : st === "sold" ? " · Sold" : "";
+        const stage = it.stage || "received";
+        const stageTag = stockReady && st !== "sold" ? ` · ${STAGE_LABELS[stage] || stage}` : "";
+        const reserved = stockReady ? reservations.filter(r => r.item_id === it.id).reduce((n, r) => n + (r.qty || 0), 0) : 0;
+        const moves = stockReady && st !== "sold" ? NEXT_STAGES[stage] || [] : [];
+        const stageMenu = moves.length
+          ? `<select class="stage-select" data-stage aria-label="Change stage of ${esc(it.name)}"><option value="">Stage…</option>${moves.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>`
+          : "";
         return `
         <tr data-id="${esc(it.id)}"${st !== "available" ? ' style="opacity:0.68;"' : ""}>
           <td><div class="part-cell"><span class="part-icon">${icon(it.category)}</span>
-            <span><strong>${esc(it.name)}</strong><small>${esc(CAT_LABELS[it.category] || it.category)}${esc(stTag)}${it.notes ? " · " + esc(it.notes) : ""}</small></span></div></td>
+            <span><strong>${esc(it.name)}</strong><small>${esc(CAT_LABELS[it.category] || it.category)}${esc(stTag)}${esc(stageTag)}${reserved ? ` · ${reserved} reserved` : ""}${it.notes ? " · " + esc(it.notes) : ""}</small></span></div></td>
           <td class="spec-text">${esc(specs(it)) || '<span class="muted">—</span>'}</td>
           <td class="r"><span class="qty-stepper">
             <button type="button" class="btn btn-ghost btn-sm btn-icon" data-delta="-1" aria-label="Decrease quantity of ${esc(it.name)}"${it.quantity <= 1 || st !== "available" ? " disabled" : ""}>−</button>
@@ -169,6 +190,7 @@
             : it.unit_cost > 0 ? money(it.unit_cost) : '<span class="free-tag">Free</span>'}</td>
           <td class="r num">${costMissing(it) ? '<span class="muted">—</span>' : money(it.unit_cost * it.quantity)}</td>
           <td class="shrink"><div class="row-actions">
+            ${stageMenu}
             <button type="button" class="btn btn-ghost btn-sm" data-edit="1">Edit</button>
             <button type="button" class="btn btn-ghost btn-sm btn-icon danger" data-del="1" aria-label="Remove ${esc(it.name)}" title="Remove">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
@@ -195,8 +217,14 @@
       const warnHtml = Array.isArray(b.compat_warnings) && b.compat_warnings.length
         ? `<p class="error" style="margin:0 0 10px;">${esc(b.compat_warnings.join(" · "))}</p>`
         : "";
+      const held = stockReady && reservations.some(r => r.build_key === buildKey(b));
+      const reserveBtn = stockReady && Array.isArray(b.owned_item_ids) && b.owned_item_ids.length
+        ? held
+          ? `<button type="button" class="btn btn-sm" data-release-build="${i}">Release reserved parts</button>`
+          : `<button type="button" class="btn btn-sm" data-reserve-build="${i}">Reserve parts</button>`
+        : "";
       const startBtn = Array.isArray(b.owned_item_ids) && b.owned_item_ids.length
-        ? `<div style="margin-top:12px;"><button type="button" class="btn btn-primary btn-sm" data-start-build="${i}">Start build &amp; allocate parts</button></div>`
+        ? `<div class="build-actions" style="margin-top:12px;"><button type="button" class="btn btn-primary btn-sm" data-start-build="${i}">Start build &amp; allocate parts</button> ${reserveBtn}</div>`
         : "";
       return `
         <details class="build-item"${i === 0 ? " open" : ""}>
@@ -225,21 +253,65 @@
   }
 
   // ------------------------------------------------------------------
+  // Lifecycle, return windows and reservations (stock.py)
+  // ------------------------------------------------------------------
+  const buildKey = b => String(b.build_key || b.title || "");
+
+  function renderLifecycle(lifecycle, queue) {
+    const strip = $("lifecycle-strip");
+    strip.hidden = !lifecycle;
+    if (lifecycle) {
+      const parts = [
+        ["free", "Free to plan"], ["received", "Untested"], ["tested", "Tested"], ["reserved", "Reserved"],
+        ["ordered", "On order"], ["installed", "In builds"], ["failed", "Failed"], ["returned", "Returned"],
+      ].filter(([k]) => lifecycle[k]);
+      strip.innerHTML = parts.length
+        ? parts.map(([k, label]) => `<span class="lifecycle-chip is-${k}"><strong class="num">${lifecycle[k]}</strong> ${label}</span>`).join("")
+        : `<span class="muted">No units tracked yet.</span>`;
+    }
+    const box = $("return-queue");
+    const rows = Array.isArray(queue) ? queue : [];
+    box.hidden = !rows.length;
+    box.innerHTML = rows.length
+      ? `<span><strong>Return window open.</strong> Bench test these before the deadline: ${rows.slice(0, 5).map(r =>
+          `${esc(r.name)} (${r.days_left < 0 ? "deadline passed" : r.days_left === 0 ? "due today" : plural(r.days_left, "day") + " left"})`).join(", ")}${rows.length > 5 ? `, and ${rows.length - 5} more` : ""}.</span>`
+      : "";
+  }
+
+  function renderReservations() {
+    const el = $("reservations-list");
+    if (!stockReady || !reservations.length) { el.innerHTML = ""; return; }
+    const byBuild = {};
+    reservations.forEach(r => { (byBuild[r.build_key] = byBuild[r.build_key] || []).push(r); });
+    el.innerHTML = `<h3 class="eyebrow" style="margin-top:18px;">Reserved parts</h3>
+      <div class="data-table-wrap"><table class="data-table">
+      <thead><tr><th>Build</th><th>Parts held</th><th>Expires</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>${Object.entries(byBuild).map(([key, lines]) => `
+        <tr><td><strong>${esc(key)}</strong></td>
+          <td>${lines.map(l => `${l.qty} × ${esc(l.name)}`).join(", ")}</td>
+          <td>${esc(lines[0].expires_at || "No expiry")}</td>
+          <td class="shrink"><button type="button" class="btn btn-ghost btn-sm" data-release-key="${esc(key)}">Release</button></td></tr>`).join("")}
+      </tbody></table></div>`;
+  }
+
+  // ------------------------------------------------------------------
   // eBay matches
   // ------------------------------------------------------------------
   function renderPurchases(purchases, scanLoaded) {
     const el = $("purchases-list");
     if (!scanLoaded) {
       $("count-matches").textContent = "—";
-      $("purchases-meta").textContent = "Match against the latest eBay scan to find listings that fill your missing slots.";
+      $("purchases-meta").textContent = "Match your shelf against the deals in the latest eBay scan.";
       el.innerHTML = empty("search", "No scan loaded", "Run a match to cross-reference live listings with your shelf.",
         `<button type="button" class="btn" data-run-match>Match against eBay scan</button>`);
       return;
     }
     $("count-matches").textContent = String(purchases.length);
-    $("purchases-meta").textContent = `${plural(purchases.length, "listing")} from the latest scan fit your shelf.`;
+    $("purchases-meta").textContent = `${plural(purchases.length, "deal")} from the latest scan fit your shelf. Only listings that pass the deal rule are matched.`;
     if (!purchases.length) {
-      el.innerHTML = empty("search", "No matches", "No active listings fit your shelf within strict price bounds.");
+      el.innerHTML = empty("search", "No matches", eligibleDeals
+        ? `None of the ${plural(eligibleDeals, "current deal")} fits a missing slot on your shelf.`
+        : "The latest scan has no listings that pass the deal rule, so there is nothing to match.");
       return;
     }
     el.innerHTML = `<div class="match-grid">${purchases.map(p => {
@@ -254,6 +326,7 @@
         </div>
         <h3>${title}</h3>
         <ul class="match-reasons">${p.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+        ${p.fit_status ? `<p class="hint">${p.completes_build ? "Completes a verified build" : `Fit: ${esc(String(p.fit_status).replace(/_/g, " "))}`}</p>` : ""}
         <dl class="deal-figures">
           <div><dt>Cash to finish</dt><dd>${money(typeof p.cash_to_finish === "number" ? p.cash_to_finish : cost)}</dd></div>
           <div><dt>Shelf flip</dt><dd class="${(p.local_profit || 0) >= 120 ? "good" : ""}">${typeof p.local_profit === "number" ? signed(p.local_profit) : money(p.parts_value)}</dd></div>
@@ -261,6 +334,15 @@
         </dl>
       </article>`;
     }).join("")}</div>`;
+  }
+
+  function renderPlan(plan) {
+    const el = $("plan-next");
+    const next = plan && Array.isArray(plan.next_missing) ? plan.next_missing : [];
+    el.innerHTML = next.length
+      ? `<h3 class="eyebrow" style="margin-top:18px;">Still missing</h3><ul class="plain-list">${next.slice(0, 8).map(n =>
+          `<li><span><strong>${esc(n.slot)}</strong> ${esc(n.target || "")}<small>${esc(n.build_key || "")}</small></span><span class="num">${typeof n.max_delivered === "number" ? `at most ${money(n.max_delivered)} delivered` : typeof n.estimated_budget === "number" ? money(n.estimated_budget) : ""}</span></li>`).join("")}</ul>`
+      : "";
   }
 
   // ------------------------------------------------------------------
@@ -309,7 +391,13 @@
   // ------------------------------------------------------------------
   // Data
   // ------------------------------------------------------------------
+  let eligibleDeals = 0;
+
   function applyInventory(data) {
+    stockReady = !!data.lifecycle;
+    reservations = Array.isArray(data.reservations) ? data.reservations : [];
+    renderLifecycle(data.lifecycle, data.return_queue);
+    renderReservations();
     currentItems = data.items || [];
     renderSummary(data.summary, data.builds);
     renderItems();
@@ -329,7 +417,9 @@
 
     const recRes = await fetch("/api/inventory/recommendations" + (runScan ? "?scan=1" : ""));
     const rec = await recRes.json();
+    eligibleDeals = rec.eligible_deals || 0;
     renderPurchases(rec.purchases || [], rec.scan_loaded);
+    renderPlan(rec.plan);
   }
 
   async function send(url, method, body) {
@@ -467,7 +557,47 @@
     if (data.inventory) applyInventory(data.inventory);
   });
 
+  async function reserveBuild(plan) {
+    const counts = {};
+    // owned_item_ids holds {id, qty} entries; older plans used bare id strings.
+    (plan.owned_item_ids || []).forEach(entry => {
+      const id = typeof entry === "string" ? entry : entry && entry.id;
+      if (id) counts[id] = (counts[id] || 0) + (typeof entry === "string" ? 1 : Math.max(1, Number(entry.qty) || 1));
+    });
+    const { ok, data } = await send("/api/reservations", "POST", {
+      build_key: buildKey(plan),
+      allocations: Object.entries(counts).map(([id, qty]) => ({ id, qty })),
+    });
+    $("inv-status").textContent = ok
+      ? `· Reserved shelf parts for "${plan.title}".`
+      : `· ${data.error || "Could not reserve these parts."}`;
+    if (ok) applyInventory(data);
+  }
+
+  async function releaseBuild(key) {
+    const { ok, data } = await send("/api/reservations", "DELETE", { build_key: key });
+    $("inv-status").textContent = ok ? `· Released parts held for "${key}".` : `· ${data.error || "Could not release."}`;
+    if (ok) applyInventory(data);
+  }
+
+  $("reservations-list").addEventListener("click", e => {
+    const btn = e.target.closest("[data-release-key]");
+    if (btn) releaseBuild(btn.dataset.releaseKey);
+  });
+
   $("builds-list").addEventListener("click", async e => {
+    const reserveBtn = e.target.closest("[data-reserve-build]");
+    if (reserveBtn) {
+      const plan = currentBuilds[Number(reserveBtn.dataset.reserveBuild)];
+      if (plan) { reserveBtn.disabled = true; await reserveBuild(plan); }
+      return;
+    }
+    const releaseBtn = e.target.closest("[data-release-build]");
+    if (releaseBtn) {
+      const plan = currentBuilds[Number(releaseBtn.dataset.releaseBuild)];
+      if (plan) { releaseBtn.disabled = true; await releaseBuild(buildKey(plan)); }
+      return;
+    }
     const btn = e.target.closest("[data-start-build]");
     if (!btn) return;
     const plan = currentBuilds[Number(btn.dataset.startBuild)];
@@ -503,6 +633,42 @@
     renderItems();
   });
 
+  $("inv-list").addEventListener("change", async e => {
+    const select = e.target.closest("[data-stage]");
+    const row = select && select.closest("tr[data-id]");
+    if (!row || !select.value) return;
+    const item = currentItems.find(x => x.id === row.dataset.id);
+    const stage = select.value;
+    let qty = null;
+    if (item && item.quantity > 1) {
+      const entered = window.prompt(`How many of ${item.quantity} units move to "${STAGE_LABELS[stage]}"?`, String(item.quantity));
+      if (entered === null) { select.value = ""; return; }
+      qty = Number(entered);
+      if (!Number.isInteger(qty) || qty < 1 || qty > item.quantity) {
+        $("inv-status").textContent = `· Enter a whole number from 1 to ${item.quantity}.`;
+        select.value = "";
+        return;
+      }
+      if (qty === item.quantity) qty = null;
+    }
+    const body = { stage };
+    if (qty) body.qty = qty;
+    if (stage === "tested" || stage === "failed") {
+      body.test_result = { status: stage === "tested" ? "pass" : "fail", tested_at: Date.now() / 1000 };
+    }
+    select.disabled = true;
+    const { ok, data } = await send(`/api/inventory/${encodeURIComponent(row.dataset.id)}/stage`, "POST", body);
+    if (!ok) {
+      $("inv-status").textContent = `· ${data.error || "Could not change the stage."}`;
+      select.disabled = false;
+      select.value = "";
+      return;
+    }
+    const released = (data.released_reservations || []).length;
+    $("inv-status").textContent = `· ${item ? item.name : "Part"} is now ${STAGE_LABELS[stage].toLowerCase()}${released ? `. Released ${plural(released, "reservation")}` : ""}.`;
+    applyInventory(data);
+  });
+
   $("inv-list").addEventListener("click", async e => {
     const btn = e.target.closest("button");
     const row = btn && btn.closest("tr[data-id]");
@@ -513,7 +679,12 @@
     if (btn.dataset.del) {
       if (!confirm(`Remove ${item.name} from inventory?`)) return;
       const { ok, data } = await send(`/api/inventory/${encodeURIComponent(item.id)}`, "DELETE");
-      if (ok) applyInventory(data);
+      if (ok) {
+        applyInventory(data);
+        $("inv-status").textContent = `· Removed ${item.name}.`;
+      } else {
+        $("inv-status").textContent = `· ${data.error || `Could not remove ${item.name}.`}`;
+      }
       return;
     }
     const nextQty = item.quantity + Number(btn.dataset.delta || 0);

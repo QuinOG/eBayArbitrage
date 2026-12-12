@@ -1,0 +1,32 @@
+﻿<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC Deal Desk | Scanner concepts</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui;color:#15171a;background:#eceef1}
+nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 2%;background:white;border-bottom:1px solid #c8cbd0}strong{margin-right:auto;letter-spacing:-.04em;font-size:18px}button{font:inherit;background:none;border:none;padding:8px 12px;border-radius:6px;cursor:pointer;color:inherit}button:hover{background:#edf0f4}button[aria-pressed=true]{background:#17191d;color:white}main{padding:16px 2%;overflow:auto}img{display:block;width:100%;max-width:1586px;margin:auto;box-shadow:0 5px 24px #14233716}main.zoom img{width:auto;max-width:none}p{margin:0 2% 12px;color:#495361}button:focus-visible{outline:3px solid #1670df}
+@media(max-width:800px){strong{width:100%}button{padding:7px;font-size:13px}}
+</style>
+<nav aria-label="Design concepts"><strong>PC Deal Desk</strong><button data-name="Aluminum">A · Aluminum</button><button data-name="Precision">B · Precision</button><button data-name="Glacier">C · Glacier</button><button data-name="Assembly">D · Assembly</button><button id="size">Actual size</button></nav>
+<main><img alt="" src="Assembly.png"></main>
+<p>Use the arrow keys or A to D to switch concepts. These are static renders with sample prices.</p>
+<script>
+const choices=[...document.querySelectorAll('[data-name]')], art=document.querySelector('img'), main=document.querySelector('main'), size=document.querySelector('#size')
+let current=3
+function show(index){
+current=(index+choices.length)%choices.length
+const name=choices[current].dataset.name
+art.src=name+'.png'
+art.alt=name+' scanner concept with a selected RTX 3060 Ti'
+choices.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===current)))
+history.replaceState(null,'','#'+name)
+}
+choices.forEach((b,i)=>b.onclick=()=>show(i))
+size.onclick=()=>{size.textContent=main.classList.toggle('zoom')?'Fit to width':'Actual size'}
+document.addEventListener('keydown',e=>{
+if(e.ctrlKey||e.altKey||e.metaKey)return
+if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(current+(e.key==='ArrowRight'?1:-1))}
+if(/^[abcd]$/i.test(e.key))show(e.key.toUpperCase().charCodeAt(0)-65)
+})
+const initial=choices.findIndex(b=>b.dataset.name===location.hash.slice(1))
+show(initial<0?3:initial)
+</script></html>

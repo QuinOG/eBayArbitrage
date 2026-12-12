@@ -1,13 +1,19 @@
 """
-Background deal poller and Discord webhook alerter.
+Alert gate and message formatting for deal notifications.
 
-Watches newly listed eBay deals (and optional ending-soon auctions), filters
-for flip-ready, non-dismissed listings that clear your profit minimum, tags
-any inventory match, and posts rich embeds to DISCORD_WEBHOOK_URL (set in .env).
+Fixed price listings alert only when the scanner's `deal_decision` says the
+listing is an eligible market deal. No profit floor or local flip estimate can
+override that decision. Ending-soon auctions keep their own gate, because a
+current bid is not a purchase price.
+
+Monitoring and delivery run in deal_worker.py, a separate process with a durable
+SQLite queue (alert_store.py). See docs/monitoring.md.
 
 Usage:
-  python alerts.py --once           run one check and send new alerts
-  python alerts.py --watch          poll every config.ALERT_POLL_MINUTES
+  python alerts.py --once           run one worker cycle (scan, queue, deliver)
+  python alerts.py --watch          run the worker until stopped
+  python alerts.py --health         print worker health as JSON
+  python alerts.py --test-email     send a sample alert to ALERT_EMAIL_TO
 """
 
 import argparse
@@ -15,261 +21,219 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 import html
 import json
+import math
 import os
 import smtplib
 import threading
-import time
 
-import requests
 from dotenv import load_dotenv
 
 import config
 import ebay_api
-import inventory
 import scanner
 import triage
 
-ALERTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "alerts_sent.json")
-_LOCK = threading.Lock()
+_POLLER_LOCK = threading.Lock()
 _POLLER_STARTED = False
 
 
-def load_sent(path=ALERTS_FILE):
-    with _LOCK:
-        if not os.path.exists(path):
-            return {}
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
-
-
-def save_sent(sent, path=ALERTS_FILE):
-    with _LOCK:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(sent, f, indent=2)
-        os.replace(tmp, path)
-
-
+# ---------------------------------------------------------------- formatting
 def _signed(amount, decimals=2):
     val = float(amount or 0.0)
     sign = "+" if val > 0 else ("-" if val < 0 else "")
     return f"{sign}${abs(val):.{decimals}f}"
 
 
-def _minutes_remaining(end_date):
-    if not end_date:
+def _usd_cents(cents):
+    return f"${int(cents) / 100:,.2f}"
+
+
+def _pct(value):
+    """Discount percent for display, rounded down so 9.96% never shows as 10%."""
+    try:
+        return f"{math.floor(float(value) * 10) / 10:g}%"
+    except (TypeError, ValueError):
+        return "?%"
+
+
+def _minutes_remaining(end_date, now=None):
+    end = _parse_utc(end_date)
+    if end is None:
+        return None
+    now = _now_dt(now)
+    return (end - now).total_seconds() / 60.0
+
+
+def _now_dt(now=None):
+    if now is None:
+        return datetime.now(timezone.utc)
+    if isinstance(now, datetime):
+        return now
+    return datetime.fromtimestamp(float(now), timezone.utc)
+
+
+def _parse_utc(value):
+    """Parse an ISO timestamp. Returns an aware UTC datetime, or None if missing, naive or invalid."""
+    if not isinstance(value, str) or not value.strip():
         return None
     try:
-        dt = datetime.fromisoformat(str(end_date).replace("Z", "+00:00"))
-        return (dt - datetime.now(timezone.utc)).total_seconds() / 60.0
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return None
+    return dt.astimezone(timezone.utc)
 
 
-def _buy_limits(deal):
-    """Extract or compute pre-calculated buy limits for alert cards."""
-    lf = deal.get("local_flip") or {}
-    if not lf.get("applicable") and deal.get("parts"):
-        import local_flip
-        lf = local_flip.estimate_local_flip(deal, deal.get("parts") or [], extras=deal.get("extras"))
-    return lf
+def _evidence_lines(evidence):
+    """Working-condition excerpts from condition_evidence.
 
-
-def build_discord_embed(deal, inv_reasons=None):
-    landed = round((deal.get("price") or 0) + (deal.get("shipping") or 0) + (deal.get("tax") or 0), 2)
-    profit = round(deal.get("profit") or 0, 2)
-    pv = round(deal.get("parts_value") or 0, 2)
-    lf = _buy_limits(deal)
-    parts_lines = [
-        f"- **{p['model']}** (${p['value']:.2f}, {p['confidence']} {p['kind']})"
-        for p in (deal.get("parts") or [])
-    ]
-    desc = "\n".join(parts_lines) if parts_lines else "See listing for part details."
-    if lf.get("applicable"):
-        max_item = lf.get("max_item_price", lf.get("max_buy_price", 0.0))
-        headroom = lf.get("headroom", round(max_item - float(deal.get("price") or 0.0), 2))
-        desc += (
-            f"\n\n**Local PC Flip ({lf.get('target_platform') or 'PC'} + {lf.get('target_gpu') or 'GPU'}):** "
-            f"Est. sale **${lf['est_local_sale']:.0f}** | Total build **${lf['total_build_cost']:.0f}** | "
-            f"Net **{_signed(lf['local_profit'], 0)}** ({lf['local_roi_pct']:.0f}% ROI) | "
-            f"Headroom **{_signed(headroom, 2)}**"
-        )
-    if deal.get("best_offer"):
-        desc += "\n**Best Offer accepted** by seller."
-    if inv_reasons:
-        desc += "\n\n**Inventory match:** " + "; ".join(inv_reasons)
-    fields = [
-        {"name": "Landed Cost", "value": f"${landed:.2f}", "inline": True},
-        {"name": "Strict Value", "value": f"${pv:.2f}", "inline": True},
-        {"name": "Part Spread", "value": _signed(profit), "inline": True},
-    ]
-    if lf.get("applicable"):
-        max_item = lf.get("max_item_price", lf.get("max_buy_price", 0.0))
-        fields.extend([
-            {"name": "Max BIN (item)", "value": f"${max_item:.2f}", "inline": True},
-            {"name": "Suggested Offer", "value": f"${lf['max_offer_price']:.2f}", "inline": True},
-            {"name": "Max Auction Bid", "value": f"${lf['max_auction_bid']:.2f}", "inline": True},
-        ])
-    tag = "AUCTION" if deal.get("buying_option") == "AUCTION" else deal.get("search", "Deal")
-    if deal.get("best_offer") and tag != "AUCTION":
-        tag = f"{tag} · OBO"
-    return {
-        "title": f"[{tag}] {deal.get('title', 'Listing')[:180]}",
-        "url": deal.get("listing_url") or None,
-        "description": desc[:2000],
-        "color": 0x10B981 if (profit >= config.MIN_PROFIT or lf.get("is_local_deal")) else 0xF59E0B,
-        "fields": fields,
-        "footer": {"text": f"PC Deal Desk · {deal.get('condition', 'Used')} · {deal.get('post_date', '')}"},
-    }
-
-
-def post_discord(webhook_url, embed):
-    resp = requests.post(webhook_url, json={"embeds": [embed]}, timeout=15)
-    return 200 <= resp.status_code < 300
-
-
-def build_email_message(deals, inv_matches, sender, recipient):
-    """Build a clean multipart plain-text + HTML Gmail alert for 1 or more deals."""
-    msg = EmailMessage()
-    msg["From"] = sender
-    msg["To"] = recipient
-    if len(deals) == 1:
-        d = deals[0]
-        lf0 = _buy_limits(d)
-        headline = lf0["local_profit"] if (lf0.get("is_local_deal") and lf0.get("local_profit", 0) > d.get("profit", 0)) else d.get("profit", 0)
-        msg["Subject"] = f"[PC Deal Desk] {_signed(headline)} · {(d.get('title') or 'Deal')[:90]}"
+    deal_decision.condition_evidence() returns {"status", "working": [{"source", "text"}], ...}.
+    A string, a list of strings or a list of {"source", "excerpt"|"text"} dicts also works.
+    """
+    if isinstance(evidence, str):
+        items = [evidence]
+    elif isinstance(evidence, dict):
+        items = evidence.get("working") if isinstance(evidence.get("working"), list) else [evidence]
+    elif isinstance(evidence, (list, tuple)):
+        items = list(evidence)
     else:
-        top = max(max(d.get("profit", 0), (_buy_limits(d).get("local_profit") or 0)) for d in deals)
-        msg["Subject"] = f"[PC Deal Desk] {len(deals)} new deals (top {_signed(top)})"
-
-    plain_lines = []
-    html_cards = []
-    for d in deals:
-        landed = round((d.get("price") or 0) + (d.get("shipping") or 0) + (d.get("tax") or 0), 2)
-        pv = round(d.get("parts_value") or 0, 2)
-        profit = round(d.get("profit") or 0, 2)
-        title = d.get("title") or "Listing"
-        url = d.get("listing_url") or ""
-        iid = d.get("item_id") or url or title
-        reasons = inv_matches.get(iid) or inv_matches.get(title) or []
-        parts = d.get("parts") or []
-        lf = _buy_limits(d)
-        max_item = lf.get("max_item_price", lf.get("max_buy_price", 0.0)) if lf.get("applicable") else 0.0
-        headroom = lf.get("headroom", round(max_item - float(d.get("price") or 0.0), 2)) if lf.get("applicable") else 0.0
-
-        plain_lines.append(f"{title}{' [Best Offer]' if d.get('best_offer') else ''}")
-        plain_lines.append(f"  Landed: ${landed:.2f} | Strict Value: ${pv:.2f} | Spread: {_signed(profit)}")
-        if lf.get("applicable"):
-            plain_lines.append(
-                f"  Local Flip: {_signed(lf['local_profit'], 0)} (Est. Sale ${lf['est_local_sale']:.0f}, Build ${lf['total_build_cost']:.0f})"
-            )
-            plain_lines.append(
-                f"  Limits (item price): Max BIN ${max_item:.2f} ({_signed(headroom)} headroom) | Suggested Offer ${lf['max_offer_price']:.2f} | Max Bid ${lf['max_auction_bid']:.2f}"
-            )
-        for p in parts:
-            plain_lines.append(f"  - {p['model']}: ${p['value']:.2f} ({p['confidence']} {p['kind']})")
-        if reasons:
-            plain_lines.append("  Inventory match: " + "; ".join(reasons))
-        if url:
-            plain_lines.append(f"  Link: {url}")
-        plain_lines.append("")
-
-        parts_html = "".join(
-            f"<li style='margin:3px 0;color:#cbd5d0;'><strong>{html.escape(str(p['model']))}</strong>: "
-            f"${p['value']:.2f} <span style='color:#94a39c;'>({html.escape(str(p['confidence']))} {html.escape(str(p['kind']))})</span></li>"
-            for p in parts
-        )
-        limits_html = (
-            f"<div style='margin:8px 0 10px;padding:8px 10px;background:#0e1d26;border-left:3px solid #38bdf8;color:#e2f1f8;font-family:monospace;font-size:13px;'>"
-            f"Local Flip: <strong>{_signed(lf['local_profit'], 0)}</strong> (Sale ${lf['est_local_sale']:.0f} · Headroom {_signed(headroom)})<br>"
-            f"Max BIN (item): <strong>${max_item:.2f}</strong> &nbsp;|&nbsp; "
-            f"Suggested Offer: <strong>${lf['max_offer_price']:.2f}</strong> &nbsp;|&nbsp; "
-            f"Max Bid: <strong>${lf['max_auction_bid']:.2f}</strong></div>"
-            if lf.get("applicable") else ""
-        )
-        inv_html = (
-            f"<p style='margin:10px 0 0;padding:8px 10px;background:#0d2b20;border-left:3px solid #10b981;color:#34d399;font-size:13px;'>"
-            f"<strong>Inventory match:</strong> {html.escape('; '.join(reasons))}</p>"
-            if reasons else ""
-        )
-        link_html = (
-            f"<p style='margin:14px 0 0;'><a href='{html.escape(url)}' "
-            f"style='display:inline-block;padding:9px 16px;background:#10b981;color:#04150e;text-decoration:none;border-radius:8px;font-weight:700;'>"
-            f"Open on eBay</a></p>"
-            if url else ""
-        )
-        obo_tag = " · Best Offer" if d.get("best_offer") else ""
-        spread_color = "#34d399" if profit >= 0 else "#f87171"
-        html_cards.append(
-            f"<div style='background:#111715;border:1px solid #24302b;border-radius:12px;padding:18px;margin-bottom:16px;'>"
-            f"<div style='font-size:12px;color:#94a39c;margin-bottom:4px;'>{html.escape(str(d.get('search', 'Deal')))} · {html.escape(str(d.get('condition', 'Used')))}{obo_tag}</div>"
-            f"<h2 style='margin:0 0 10px;font-size:16px;color:#f3f6f4;'>{html.escape(title)}</h2>"
-            f"<div style='font-family:monospace;font-size:14px;color:#f3f6f4;margin-bottom:10px;'>"
-            f"Landed: <strong>${landed:.2f}</strong> &nbsp;|&nbsp; Strict Value: <strong>${pv:.2f}</strong> &nbsp;|&nbsp; "
-            f"Spread: <strong style='color:{spread_color};'>{_signed(profit)}</strong></div>"
-            f"{limits_html}"
-            f"<ul style='margin:0;padding-left:18px;font-size:13px;'>{parts_html}</ul>"
-            f"{inv_html}{link_html}</div>"
-        )
-
-    msg.set_content("\n".join(plain_lines))
-    msg.add_alternative(
-        f"<html><body style='background:#090c0b;color:#f3f6f4;font-family:system-ui,sans-serif;padding:20px;'>"
-        f"<div style='max-width:640px;margin:0 auto;'>"
-        f"<h1 style='font-size:18px;margin:0 0 16px;color:#34d399;'>PC Deal Desk Alerts</h1>"
-        f"{''.join(html_cards)}</div></body></html>",
-        subtype="html",
-    )
-    return msg
+        return []
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            text = item.get("excerpt") or item.get("text") or item.get("quote") or ""
+            source = item.get("source") or item.get("field")
+            if text:
+                out.append(f'{source}: "{text}"' if source else f'"{text}"')
+        elif isinstance(item, str) and item.strip():
+            out.append(item.strip())
+    return out
 
 
-def send_gmail_alert(deals, inv_matches=None):
-    """Send deal alert email via Gmail SMTP SSL. Returns True if sent."""
-    user = os.environ.get("ALERT_EMAIL_USER", "").strip()
-    password = os.environ.get("ALERT_EMAIL_APP_PASSWORD", "").strip().replace(" ", "")
-    recipient = os.environ.get("ALERT_EMAIL_TO", "").strip() or user
-    host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
-    port = int(os.environ.get("SMTP_PORT", "465") or 465)
-    if not (user and password and recipient):
-        return False
-    msg = build_email_message(deals, inv_matches or {}, user, recipient)
-    with smtplib.SMTP_SSL(host, port, timeout=20) as smtp:
-        smtp.login(user, password)
-        smtp.send_message(msg)
-    return True
+# ------------------------------------------------------------------ the gate
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-def scan_ending_auctions_watchlist():
-    """Scan high-liquidity flip GPUs and Combos ending within config.AUCTION_WINDOW_MINUTES."""
-    results = []
-    for target in config.FLIP_AUCTION_WATCHLIST:
-        try:
-            raw_items = ebay_api.search_ending_auctions(
-                target["category_id"],
-                keywords=target.get("keywords", ""),
-                minutes=config.AUCTION_WINDOW_MINUTES,
-                limit=20,
-            )
-        except Exception:
-            continue
-        search_cfg = {
-            "name": target["name"],
-            "parts": target["parts"],
-            "required": target["required"],
-        }
-        for item in raw_items:
-            scored = scanner.score_listing(item, search_cfg)
-            scored["buying_option"] = "AUCTION"
-            scored["end_date"] = item.get("end_date", "")
-            scored["bid_count"] = item.get("bid_count", 0)
-            results.append(scored)
-    results.sort(key=lambda d: d["profit"], reverse=True)
-    return results
+def validate_deal_decision(dd, now=None):
+    """Check the scanner's deal_decision contract. Returns (ok, reason).
+
+    Required: eligible (bool True), expires_at (ISO UTC, in the future),
+    market_cents (int > 0), delivered_cents (int >= 0, below market_cents),
+    discount_pct (number), sample_count (int), condition_evidence (non-empty).
+    """
+    if not isinstance(dd, dict):
+        return False, "no deal_decision"
+    if dd.get("eligible") is not True:
+        reasons = dd.get("reasons") or dd.get("exclusion_reasons")
+        return False, "not eligible" + (f": {reasons}" if reasons else "")
+    expires = _parse_utc(dd.get("expires_at"))
+    if expires is None:
+        return False, "deal_decision.expires_at missing or not ISO UTC"
+    if expires <= _now_dt(now):
+        return False, "deal_decision expired"
+    market, delivered = dd.get("market_cents"), dd.get("delivered_cents")
+    if not _is_int(market) or market <= 0:
+        return False, "deal_decision.market_cents must be a positive integer"
+    if not _is_int(delivered) or delivered < 0:
+        return False, "deal_decision.delivered_cents must be a non-negative integer"
+    if delivered >= market:
+        return False, "deal_decision is eligible but delivered cost is not below market"
+    pct = dd.get("discount_pct")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not math.isfinite(pct):
+        return False, "deal_decision.discount_pct must be a number"
+    if not _is_int(dd.get("sample_count")):
+        return False, "deal_decision.sample_count must be an integer"
+    if not _evidence_lines(dd.get("condition_evidence")):
+        return False, "deal_decision.condition_evidence is empty"
+    return True, ""
+
+
+def listing_key(listing):
+    """Stable key per listing and variation, or None when the listing has no ID."""
+    base = listing.get("item_id") or listing.get("listing_url")
+    if not base:
+        return None
+    variation = listing.get("variation_id") or (listing.get("deal_decision") or {}).get("variation_id")
+    return f"{base}:{variation}" if variation else str(base)
+
+
+def _auction_decision(listing, now):
+    auction_window = getattr(config, "AUCTION_ALERT_MINUTES", 45)
+    auction_headroom = getattr(config, "AUCTION_MIN_HEADROOM", 25.0)
+    if not listing.get("flip_ready", True):
+        return False, "auction not flip ready"
+    if listing.get("shipping_unknown"):
+        return False, "auction shipping unknown"
+    mins_left = _minutes_remaining(listing.get("end_date"), now)
+    if mins_left is None:
+        return False, "auction end time unknown"
+    if mins_left <= 0:
+        return False, "auction ended"
+    if mins_left > auction_window:
+        return False, f"auction ends in more than {auction_window} minutes"
+    lf = listing.get("local_flip") or {}
+    headroom = float(lf.get("max_auction_bid", 0.0)) - float(listing.get("price") or 0.0)
+    if not lf.get("applicable"):
+        return False, "no local flip estimate for auction"
+    if not _local_id_reliable(listing):
+        return False, "auction hardware identification unreliable"
+    if headroom < auction_headroom:
+        return False, f"auction bid headroom below ${auction_headroom:.2f}"
+    return True, ""
+
+
+def _cents(dollars):
+    try:
+        value = float(dollars or 0.0)
+    except (TypeError, ValueError):
+        return None
+    return int(round(value * 100)) if math.isfinite(value) else None
+
+
+def alert_decision(listing, now=None, triage_state=None):
+    """Decide whether one listing should alert.
+
+    Returns a JSON-safe dict: alert (bool), kind ('fixed' | 'auction'), reason,
+    listing_key, revision, delivered_cents, market_cents, expires_at (epoch seconds).
+    """
+    key = listing_key(listing)
+    is_auction = listing.get("buying_option") == "AUCTION"
+    out = {"alert": False, "kind": "auction" if is_auction else "fixed", "reason": "",
+           "listing_key": key, "revision": "", "delivered_cents": None, "market_cents": None,
+           "expires_at": None}
+    if key is None:
+        out["reason"] = "listing has no item ID or URL"
+        return out
+
+    if is_auction:
+        end = _parse_utc(listing.get("end_date"))
+        out["expires_at"] = end.timestamp() if end else None
+        out["revision"] = "auction"
+        out["delivered_cents"] = _cents((listing.get("price") or 0) + (listing.get("shipping") or 0)
+                                        + (listing.get("tax") or 0))
+        ok, reason = _auction_decision(listing, now)
+    else:
+        dd = listing.get("deal_decision")
+        ok, reason = validate_deal_decision(dd, now)
+        if isinstance(dd, dict):
+            if _is_int(dd.get("delivered_cents")):
+                out["delivered_cents"] = dd["delivered_cents"]
+            if _is_int(dd.get("market_cents")):
+                out["market_cents"] = dd["market_cents"]
+            expires = _parse_utc(dd.get("expires_at"))
+            out["expires_at"] = expires.timestamp() if expires else None
+        explicit = listing.get("revision") or (dd.get("listing_revision") if isinstance(dd, dict) else None)
+        cents = out["delivered_cents"]
+        out["revision"] = (f"{explicit}:" if explicit else "") + f"c{cents if cents is not None else 'x'}"
+
+    if ok and triage_state is not None:
+        if triage.is_hidden(listing.get("item_id") or listing.get("listing_url"), listing.get("price", 0), triage_state):
+            ok, reason = False, "dismissed or bought in triage"
+    out["alert"] = bool(ok)
+    out["reason"] = reason
+    return out
 
 
 def _local_id_reliable(deal):
@@ -292,224 +256,331 @@ def _local_id_reliable(deal):
     return True
 
 
-def filter_alert_candidates(listings, min_profit=None, flip_only=True, sent_map=None, triage_state=None,
-                            min_local_profit=None, require_high_confidence=True, min_spec_only=True):
-    """Return new, trustworthy, un-alerted, non-dismissed deals worth pinging about."""
-    floor = config.ALERT_MIN_PROFIT if min_profit is None else min_profit
-    local_floor = getattr(config, "ALERT_MIN_LOCAL_PROFIT", 140.0) if min_local_profit is None else min_local_profit
-    auction_window = getattr(config, "AUCTION_ALERT_MINUTES", 45)
-    auction_headroom = getattr(config, "AUCTION_MIN_HEADROOM", 25.0)
-    sent = sent_map if sent_map is not None else load_sent()
-    tri = triage_state if triage_state is not None else triage.load_triage()
+def filter_alert_candidates(listings, sent_map=None, triage_state=None, now=None):
+    """Listings that pass alert_decision and were not already delivered at this price or lower.
 
+    sent_map maps listing_key -> {"delivered_cents": int}. The durable worker uses
+    alert_store's per-channel suppression instead; this pure form serves previews and tests.
+    """
+    sent = sent_map or {}
+    tri = triage_state if triage_state is not None else triage.load_triage()
     candidates = []
     for d in listings:
-        if flip_only and not d.get("flip_ready", True):
+        decision = alert_decision(d, now=now, triage_state=tri)
+        if not decision["alert"]:
             continue
-        if min_spec_only and not d.get("meets_min_spec", True):
-            continue
-        if require_high_confidence and d.get("shipping_unknown"):
-            continue
-
-        conf = d.get("confidence")
-        lf = d.get("local_flip") or {}
-        is_auction = d.get("buying_option") == "AUCTION"
-
-        if is_auction:
-            # Auctions only alert close to closing with genuine snipe headroom under max_auction_bid.
-            mins_left = _minutes_remaining(d.get("end_date"))
-            if mins_left is not None and (mins_left <= 0 or mins_left > auction_window):
+        prev = sent.get(decision["listing_key"])
+        if prev is not None:
+            prev_cents = prev.get("delivered_cents")
+            new_cents = decision["delivered_cents"]
+            if prev_cents is None or new_cents is None or new_cents >= prev_cents:
                 continue
-            headroom = float(lf.get("max_auction_bid", 0.0)) - float(d.get("price") or 0.0)
-            if not (lf.get("applicable") and _local_id_reliable(d) and headroom >= auction_headroom):
-                continue
-        else:
-            part_conf_ok = (not require_high_confidence) or (conf not in ("low", "none"))
-            part_ok = part_conf_ok and d.get("profit", 0) >= floor
-            # Local-flip alerts gate on hardware ID quality, not legacy part-price confidence
-            # (a chipset-fallback board or 3-comp active BIN shouldn't hide a $180 local build flip).
-            local_ok = bool(
-                lf.get("is_local_deal")
-                and lf.get("local_profit", 0) >= local_floor
-                and (not require_high_confidence or _local_id_reliable(d))
-            )
-            if not (part_ok or local_ok):
-                continue
-
-        iid = d.get("item_id") or d.get("listing_url") or d.get("title")
-        if triage.is_hidden(iid, d.get("price", 0), tri):
-            continue
-        prev = sent.get(iid)
-        if prev is not None and float(prev.get("price", 0)) <= float(d.get("price", 0)) + 0.01:
-            continue  # already alerted at this price or lower
         candidates.append(d)
-    candidates.sort(
-        key=lambda d: (
-            (d.get("local_flip") or {}).get("headroom", -9999) if (d.get("local_flip") or {}).get("is_local_deal") else -9999,
-            max(d.get("profit", 0), (d.get("local_flip") or {}).get("local_profit", 0)),
-        ),
-        reverse=True,
-    )
+    candidates.sort(key=_rank_key, reverse=True)
     return candidates
 
 
-def check_and_send_alerts(listings, webhook_url=None, sent_path=ALERTS_FILE, triage_path=triage.TRIAGE_FILE):
-    """Filter listings and send Gmail (and/or Discord) notifications for new flip-ready deals."""
-    discord_url = webhook_url if webhook_url is not None else os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-    gmail_ready = bool(os.environ.get("ALERT_EMAIL_USER", "").strip() and os.environ.get("ALERT_EMAIL_APP_PASSWORD", "").strip())
+def _rank_key(d):
+    dd = d.get("deal_decision") or {}
+    if d.get("buying_option") == "AUCTION":
+        lf = d.get("local_flip") or {}
+        return (0, float(lf.get("max_auction_bid", 0.0)) - float(d.get("price") or 0.0))
+    return (1, float(dd.get("discount_pct") or 0.0))
 
-    sent = load_sent(sent_path)
-    tri = triage.load_triage(triage_path)
-    candidates = filter_alert_candidates(listings, sent_map=sent, triage_state=tri)
 
-    inv_items = inventory.load_inventory()
-    inv_matches = {}
-    for m in inventory.suggest_purchases(inv_items, candidates, limit=50):
-        key = m.get("item_id") or m.get("listing_url") or m.get("title")
-        if key:
-            inv_matches[key] = m["reasons"]
-        if m.get("title"):
-            inv_matches[m["title"]] = m["reasons"]
-
-    if not gmail_ready and not discord_url:
-        return {"configured": False, "channels": [], "candidates": len(candidates), "sent": 0}
-
-    batch = candidates[:config.ALERT_MAX_PER_RUN]
-    sent_ids = set()
-    channels = []
-
-    if gmail_ready and batch:
+# ------------------------------------------------------------------ messages
+def _buy_limits(deal):
+    """Local flip estimate for display only. It never decides whether a fixed price listing alerts."""
+    lf = deal.get("local_flip") or {}
+    if not lf.get("applicable") and deal.get("parts"):
         try:
-            if send_gmail_alert(batch, inv_matches=inv_matches):
-                channels.append("gmail")
-                for deal in batch:
-                    sent_ids.add(deal.get("item_id") or deal.get("listing_url") or deal.get("title"))
+            import local_flip
+            lf = local_flip.estimate_local_flip(deal, deal.get("parts") or [], extras=deal.get("extras"))
         except Exception:
-            pass
-
-    if discord_url and batch:
-        discord_ok = False
-        for deal in batch:
-            iid = deal.get("item_id") or deal.get("listing_url") or deal.get("title")
-            reasons = inv_matches.get(iid) or inv_matches.get(deal.get("title"))
-            embed = build_discord_embed(deal, inv_reasons=reasons)
-            try:
-                if post_discord(discord_url, embed):
-                    discord_ok = True
-                    sent_ids.add(iid)
-            except requests.RequestException:
-                break
-        if discord_ok:
-            channels.append("discord")
-
-    if sent_ids:
-        for deal in batch:
-            iid = deal.get("item_id") or deal.get("listing_url") or deal.get("title")
-            if iid in sent_ids:
-                sent[iid] = {"price": deal.get("price", 0), "title": deal.get("title", "")[:160], "at": time.time()}
-        save_sent(sent, sent_path)
-    return {"configured": True, "channels": channels, "candidates": len(candidates), "sent": len(sent_ids)}
+            lf = {}
+    return lf
 
 
-def alerts_configured():
-    return bool(
-        os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-        or (os.environ.get("ALERT_EMAIL_USER", "").strip() and os.environ.get("ALERT_EMAIL_APP_PASSWORD", "").strip())
+def deal_summary(deal):
+    """One-line headline, e.g. 'RTX 3060 Ti, $160.00 delivered, 20% below $200.00.'"""
+    dd = deal.get("deal_decision") or {}
+    name = dd.get("variant") or dd.get("model") or deal.get("title") or "Listing"
+    if deal.get("buying_option") == "AUCTION" or not dd:
+        bid = float(deal.get("price") or 0.0)
+        return f"{name}, current bid ${bid:.2f}, auction"
+    return (f"{name}, {_usd_cents(dd['delivered_cents'])} delivered, "
+            f"{_pct(dd.get('discount_pct'))} below {_usd_cents(dd['market_cents'])}.")
+
+
+def _fixed_lines(deal, inv_reasons):
+    dd = deal.get("deal_decision") or {}
+    lines = [deal_summary(deal)]
+    snap = dd.get("market") if isinstance(dd.get("market"), dict) else {}
+    market = f"Market: {dd.get('sample_count', 0)} sold comps"
+    if snap.get("age_days") is not None:
+        market += f", newest {snap['age_days']} days old"
+    if snap.get("snapshot_id"):
+        market += f" (snapshot {snap['snapshot_id']})"
+    lines.append(market)
+    if _is_int(dd.get("max_delivered_cents")):
+        lines.append(f"Limit {_usd_cents(dd['max_delivered_cents'])} delivered")
+    cost = dd.get("cost") if isinstance(dd.get("cost"), dict) else {}
+    for assumption in (cost.get("assumptions") or [])[:2]:
+        lines.append(f"Cost assumption: {assumption}")
+    for ev in _evidence_lines(dd.get("condition_evidence"))[:3]:
+        lines.append(f"Condition evidence: {ev}")
+    evidence = dd.get("condition_evidence")
+    if isinstance(evidence, dict) and evidence.get("note"):
+        lines.append(str(evidence["note"]))
+    lf = _buy_limits(deal)
+    if lf.get("applicable") and lf.get("local_profit") is not None:
+        lines.append(f"Estimated local build profit {_signed(lf['local_profit'], 0)} "
+                     f"(estimate only, not part of the deal rule)")
+    if inv_reasons:
+        lines.append("Inventory match: " + "; ".join(inv_reasons))
+    if deal.get("post_date"):
+        lines.append(f"Listed {deal['post_date']}")
+    return lines
+
+
+def _auction_lines(deal, inv_reasons):
+    lf = _buy_limits(deal)
+    lines = [deal_summary(deal)]
+    mins = _minutes_remaining(deal.get("end_date"))
+    if mins is not None:
+        lines.append(f"Ends in {max(0, int(mins))} min")
+    if lf.get("applicable"):
+        lines.append(f"Max auction bid ${float(lf.get('max_auction_bid', 0.0)):.2f}")
+        if lf.get("local_profit") is not None:
+            lines.append(f"Estimated local build profit {_signed(lf['local_profit'], 0)}")
+    if inv_reasons:
+        lines.append("Inventory match: " + "; ".join(inv_reasons))
+    return lines
+
+
+def message_lines(deal, inv_reasons=None):
+    if deal.get("buying_option") == "AUCTION":
+        return _auction_lines(deal, inv_reasons)
+    return _fixed_lines(deal, inv_reasons)
+
+
+def build_discord_embed(deal, inv_reasons=None):
+    lines = message_lines(deal, inv_reasons)
+    dd = deal.get("deal_decision") or {}
+    is_auction = deal.get("buying_option") == "AUCTION"
+    if is_auction:
+        lf = _buy_limits(deal)
+        fields = [
+            {"name": "Current Bid", "value": f"${float(deal.get('price') or 0):.2f}", "inline": True},
+            {"name": "Max Auction Bid", "value": f"${float(lf.get('max_auction_bid', 0.0)):.2f}", "inline": True},
+        ]
+        tag = "AUCTION"
+    else:
+        fields = [
+            {"name": "Delivered", "value": _usd_cents(dd["delivered_cents"]), "inline": True},
+            {"name": "Market", "value": _usd_cents(dd["market_cents"]), "inline": True},
+            {"name": "Below Market", "value": _pct(dd.get("discount_pct")), "inline": True},
+            {"name": "Sold Comps", "value": str(dd.get("sample_count", 0)), "inline": True},
+        ]
+        if _is_int(dd.get("max_delivered_cents")):
+            fields.append({"name": "Limit", "value": _usd_cents(dd["max_delivered_cents"]), "inline": True})
+        tag = deal.get("search") or "Deal"
+        if deal.get("best_offer"):
+            tag = f"{tag} · OBO"
+    return {
+        "title": f"[{tag}] {(deal.get('title') or 'Listing')[:180]}",
+        "url": deal.get("listing_url") or None,
+        "description": "\n".join(lines[1:])[:2000] or lines[0],
+        "color": 0xF59E0B if is_auction else 0x10B981,
+        "fields": fields,
+        "footer": {"text": f"PC Deal Desk · {deal.get('condition', 'Used')} · {deal.get('post_date', '')}"},
+    }
+
+
+def build_email_message(deals, inv_matches, sender, recipient):
+    """Plain-text + HTML alert for one or more deals. inv_matches maps listing key or title to reasons."""
+    inv_matches = inv_matches or {}
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = recipient
+    if len(deals) == 1:
+        msg["Subject"] = f"[PC Deal Desk] {deal_summary(deals[0])[:140]}"
+    else:
+        msg["Subject"] = f"[PC Deal Desk] {len(deals)} new deals"
+
+    plain, cards = [], []
+    for d in deals:
+        title = d.get("title") or "Listing"
+        url = d.get("listing_url") or ""
+        reasons = inv_matches.get(listing_key(d)) or inv_matches.get(d.get("item_id")) or inv_matches.get(title) or []
+        lines = message_lines(d, reasons)
+        plain.append(title)
+        plain.extend(f"  {line}" for line in lines)
+        if url:
+            plain.append(f"  Link: {url}")
+        plain.append("")
+        items = "".join(f"<li style='margin:3px 0;'>{html.escape(line)}</li>" for line in lines[1:])
+        link = (f"<p style='margin:12px 0 0;'><a href='{html.escape(url)}'>Open on eBay</a></p>" if url else "")
+        cards.append(
+            f"<div style='border:1px solid #ccd5d0;border-radius:8px;padding:14px;margin-bottom:14px;'>"
+            f"<h2 style='margin:0 0 6px;font-size:16px;'>{html.escape(title)}</h2>"
+            f"<p style='margin:0 0 8px;font-weight:700;'>{html.escape(lines[0])}</p>"
+            f"<ul style='margin:0;padding-left:18px;font-size:13px;'>{items}</ul>{link}</div>"
+        )
+    msg.set_content("\n".join(plain))
+    msg.add_alternative(
+        "<html><body style='font-family:system-ui,sans-serif;padding:16px;'>"
+        "<div style='max-width:640px;margin:0 auto;'>"
+        "<h1 style='font-size:18px;margin:0 0 14px;'>PC Deal Desk alerts</h1>"
+        f"{''.join(cards)}</div></body></html>",
+        subtype="html",
     )
+    return msg
+
+
+def email_settings(env=None):
+    env = os.environ if env is None else env
+    user = env.get("ALERT_EMAIL_USER", "").strip()
+    return {
+        "user": user,
+        "password": env.get("ALERT_EMAIL_APP_PASSWORD", "").strip().replace(" ", ""),
+        "recipient": env.get("ALERT_EMAIL_TO", "").strip() or user,
+        "host": env.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com",
+        "port": int(env.get("SMTP_PORT", "465") or 465),
+    }
+
+
+def send_gmail_alert(deals, inv_matches=None):
+    """Send one email over SMTP SSL right away, outside the durable queue. Used by --test-email."""
+    s = email_settings()
+    if not (s["user"] and s["password"] and s["recipient"]):
+        return False
+    msg = build_email_message(deals, inv_matches or {}, s["user"], s["recipient"])
+    with smtplib.SMTP_SSL(s["host"], s["port"], timeout=20) as smtp:
+        smtp.login(s["user"], s["password"])
+        smtp.send_message(msg)
+    return True
+
+
+# ------------------------------------------------------------------ scanning
+def scan_ending_auctions_watchlist():
+    """Scan high-liquidity flip GPUs and Combos ending within config.AUCTION_WINDOW_MINUTES."""
+    results = []
+    for target in config.FLIP_AUCTION_WATCHLIST:
+        try:
+            raw_items = ebay_api.search_ending_auctions(
+                target["category_id"],
+                keywords=target.get("keywords", ""),
+                minutes=config.AUCTION_WINDOW_MINUTES,
+                limit=20,
+            )
+        except Exception:
+            continue
+        search_cfg = {"name": target["name"], "parts": target["parts"], "required": target["required"]}
+        for item in raw_items:
+            scored = scanner.score_listing(item, search_cfg)
+            scored["buying_option"] = "AUCTION"
+            scored["end_date"] = item.get("end_date", "")
+            scored["bid_count"] = item.get("bid_count", 0)
+            results.append(scored)
+    results.sort(key=lambda d: d.get("profit", 0), reverse=True)
+    return results
+
+
+# --------------------------------------------------------- worker interface
+def alerts_configured():
+    import deal_worker
+    return bool(deal_worker.channels_from_env())
+
+
+def check_and_send_alerts(listings, webhook_url=None, store=None, channels=None, revalidate=None):
+    """Queue alerts for `listings` in the durable store and deliver what is due now.
+
+    Returns {"configured", "channels", "candidates", "queued", "sent", "failed"}.
+    """
+    import deal_worker
+    if channels is None:
+        channels = deal_worker.channels_from_env(webhook_url=webhook_url)
+    if not channels:
+        candidates = filter_alert_candidates(listings)
+        return {"configured": False, "channels": [], "candidates": len(candidates),
+                "queued": 0, "sent": 0, "failed": 0}
+    worker = deal_worker.DealWorker(store=store, channels=channels, revalidate=revalidate)
+    processed = worker.process_listings(listings)
+    delivered = worker.deliver_due()
+    return {
+        "configured": True,
+        "channels": sorted({c for c, n in delivered["sent_by_channel"].items() if n}),
+        "candidates": processed["eligible"],
+        "queued": processed["queued"],
+        "sent": delivered["sent"],
+        "failed": delivered["failed"],
+    }
+
+
+def worker_health(store=None, now=None):
+    """JSON-safe monitoring health: heartbeat, scan coverage, queue and last delivery failure."""
+    import deal_worker
+    return deal_worker.health(store=store, now=now)
 
 
 def start_background_poller(scan_fn=None, on_listings=None):
-    """Start a daemon thread that polls fast-lane eBay deals + periodic ending auctions,
-    publishes them into the shared UI cache via on_listings, and fires alerts."""
+    """Legacy hook for app.py and serve_remote.py.
+
+    Monitoring belongs in the separate `python deal_worker.py` process. This starts
+    an in-process worker thread only when DEAL_WORKER_IN_PROCESS=1. The scan lease
+    still prevents it from scanning alongside a standalone worker.
+    """
     global _POLLER_STARTED
-    if _POLLER_STARTED:
+    if os.getenv("DEAL_WORKER_IN_PROCESS") != "1":
+        print("[alerts] In-process polling is off. Run `python deal_worker.py` for monitoring "
+              "(see docs/monitoring.md).")
         return False
-    _POLLER_STARTED = True
-
-    def _loop():
-        base_interval = max(60, int(config.ALERT_POLL_MINUTES * 60))
-        auction_every = max(1, int(getattr(config, "AUCTION_POLL_EVERY_N", 3)))
-        cycle = 0
-        time.sleep(5)  # brief startup grace period instead of waiting a full interval
-        while True:
-            sleep_for = base_interval
-            try:
-                usage = ebay_api.get_api_usage()
-                limit = max(1, usage["daily_limit"])
-                if usage["calls"] < limit:
-                    fast_listings, fast_errors = scanner.scan_fast_lane()
-                    if fast_errors:
-                        print(f"[deal-poller] fast-lane warnings: {fast_errors}")
-                    auction_listings = []
-                    if cycle % auction_every == 0 and not ebay_api.budget_exhausted(reserve=50):
-                        auction_listings = scan_ending_auctions_watchlist()
-                    combined = list(fast_listings) + list(auction_listings)
-                    if combined:
-                        if callable(on_listings):
-                            try:
-                                on_listings(combined)
-                            except Exception as exc:
-                                print(f"[deal-poller] cache publish error: {exc}")
-                        check_and_send_alerts(combined)
-                    # Back off smoothly if we've used >75% of the daily Browse API budget.
-                    ratio = ebay_api.get_api_usage()["calls"] / limit
-                    if ratio >= 0.90:
-                        sleep_for = base_interval * 4
-                    elif ratio >= 0.75:
-                        sleep_for = base_interval * 2
-                else:
-                    sleep_for = base_interval * 5
-            except Exception as exc:
-                print(f"[deal-poller] poll error: {exc}")
-            cycle += 1
-            time.sleep(sleep_for)
-
-    t = threading.Thread(target=_loop, name="deal-poller", daemon=True)
-    t.start()
+    with _POLLER_LOCK:
+        if _POLLER_STARTED:
+            return False
+        _POLLER_STARTED = True
+    import deal_worker
+    worker = deal_worker.DealWorker(on_listings=on_listings)
+    threading.Thread(target=worker.run_forever, name="deal-worker", daemon=True).start()
     return True
 
 
 def main():
     load_dotenv()
-    ap = argparse.ArgumentParser(description="Poll eBay deals and send Gmail / Discord alerts.")
-    ap.add_argument("--once", action="store_true", help="Run one scan and alert pass, then exit.")
-    ap.add_argument("--watch", action="store_true", help="Poll continuously every config.ALERT_POLL_MINUTES.")
-    ap.add_argument("--test-email", action="store_true", help="Send a test deal alert to ALERT_EMAIL_TO.")
+    ap = argparse.ArgumentParser(description="Deal alert worker and tools.")
+    ap.add_argument("--once", action="store_true", help="Run one worker cycle, then exit.")
+    ap.add_argument("--watch", action="store_true", help="Run the worker until stopped.")
+    ap.add_argument("--health", action="store_true", help="Print worker health as JSON.")
+    ap.add_argument("--test-email", action="store_true", help="Send a sample alert to ALERT_EMAIL_TO.")
     args = ap.parse_args()
 
+    if args.health:
+        print(json.dumps(worker_health(), indent=2))
+        return
     if args.test_email:
         sample = [{
-            "search": "Combo",
-            "title": "TEST ALERT: Ryzen 5 5600 + MSI B550M PRO-VDH WIFI (No RAM)",
+            "search": "GPU",
+            "title": "TEST ALERT: EVGA RTX 3060 Ti 8GB",
             "listing_url": "https://www.ebay.com",
             "condition": "Used",
-            "price": 135.0,
-            "shipping": 0.0,
-            "tax": 10.13,
-            "parts_value": 195.0,
-            "profit": 49.87,
-            "parts": [
-                {"model": "Ryzen 5 5600", "value": 95.0, "confidence": "high", "kind": "active_bin"},
-                {"model": "MSI B550M PRO-VDH WIFI", "value": 100.0, "confidence": "high", "kind": "active_bin"},
-            ],
+            "item_id": "test",
+            "price": 150.0,
+            "shipping": 10.0,
+            "deal_decision": {
+                "eligible": True, "variant": "RTX 3060 Ti 8GB", "delivered_cents": 16000,
+                "market_cents": 20000, "discount_pct": 20.0, "sample_count": 9,
+                "max_delivered_cents": 18000, "expires_at": "2999-01-01T00:00:00Z",
+                "condition_evidence": ["Seller: 'Fully working, tested in games'"],
+            },
         }]
-        ok = send_gmail_alert(sample, inv_matches={sample[0]["title"]: ["Pairs with your owned DDR4 RAM"]})
-        print("Test email sent!" if ok else "Set ALERT_EMAIL_USER and ALERT_EMAIL_APP_PASSWORD in .env first.")
+        ok = send_gmail_alert(sample)
+        print("Test email sent." if ok else "Set ALERT_EMAIL_USER and ALERT_EMAIL_APP_PASSWORD in .env first.")
         return
 
-    def run_once():
-        listings, errors = scanner.scan_all()
-        if errors:
-            print("Scan warnings:", errors)
-        res = check_and_send_alerts(listings)
-        print(f"Alerts check: configured={res['configured']}, candidates={res['candidates']}, sent={res['sent']}")
-
-    run_once()
-    if args.watch and not args.once:
-        interval = max(60, int(config.ALERT_POLL_MINUTES * 60))
-        while True:
-            time.sleep(interval)
-            run_once()
+    import deal_worker
+    argv = ["--once"] if (args.once or not args.watch) else []
+    deal_worker.main(argv)
 
 
 if __name__ == "__main__":

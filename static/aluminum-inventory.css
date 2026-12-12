@@ -1,0 +1,326 @@
+/* ================================================================ */
+/* Aluminum: Inventory page content                                  */
+/* Loaded after styles.css and aluminum.css. Every rule is scoped to */
+/* .inv-page, so the shell, nav and shared components stay with the  */
+/* common sheets. Colors come from tokens only, so dark mode follows */
+/* whatever the shared theme defines.                                */
+/* ================================================================ */
+
+.inv-page {
+  --inv-rule: var(--divider);
+  --inv-rule-strong: var(--line-strong);
+  --inv-hot: var(--accent);
+  --inv-hot-tint: color-mix(in srgb, var(--accent) 7%, transparent);
+  --inv-row-y: 16px;
+}
+
+/* ---------------------------------------------------------------- */
+/* Page head: large, tight title; meta and actions on one line       */
+/* ---------------------------------------------------------------- */
+.inv-page .page-head { align-items: center; min-height: 0; gap: 16px 32px; }
+.inv-page .page-title {
+  font-size: clamp(32px, 3.2vw, 44px);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+.inv-page .page-meta { margin-top: 10px; font-size: 15px; color: var(--text-3); }
+.inv-page .page-meta .status-line { color: var(--text-2); }
+
+/* ---------------------------------------------------------------- */
+/* Metrics: an open figure row between two hairlines, no surface     */
+/* ---------------------------------------------------------------- */
+.inv-page .metrics {
+  margin-top: 32px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--inv-rule);
+  border-bottom: 1px solid var(--inv-rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+.inv-page .metric { padding: 20px 24px 22px; gap: 4px; }
+.inv-page .metric:first-child { padding-left: 0; }
+.inv-page .metric + .metric { border-left: 1px solid var(--inv-rule); }
+.inv-page .metric-label { font-size: 14px; color: var(--text-2); }
+.inv-page .metric-value {
+  font-size: clamp(24px, 2.1vw, 30px);
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+.inv-page .metric-value.is-profit { color: var(--inv-hot); }
+.inv-page .metric-value.is-muted { color: var(--text-3); font-weight: 500; }
+.inv-page .metric-note { font-size: 13px; color: var(--text-3); }
+
+/* ---------------------------------------------------------------- */
+/* Tabs: spacing only. Active color and underline come from the      */
+/* shared tab styles.                                                */
+/* ---------------------------------------------------------------- */
+.inv-page .tabs { margin-top: 36px; }
+.inv-page .tabs button { font-size: 15px; }
+.inv-page .tabs button[aria-selected="true"] { color: var(--inv-hot); font-weight: 600; }
+
+/* ---------------------------------------------------------------- */
+/* Panel toolbars                                                    */
+/* ---------------------------------------------------------------- */
+.inv-page .tab-panel { margin-top: 24px; }
+.inv-page .panel-toolbar { margin-bottom: 16px; gap: 12px 20px; }
+.inv-page .panel-toolbar .eyebrow { font-size: 14px; color: var(--text-2); }
+.inv-page .cat-filter { gap: 4px 18px; }
+.inv-page .cat-filter button {
+  padding-left: 0;
+  padding-right: 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 -2px 0 transparent;
+  font-size: 14px;
+}
+.inv-page .cat-filter button[aria-pressed="true"] {
+  background: none;
+  color: var(--inv-hot);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--inv-hot);
+}
+
+/* Section labels rendered by inventory.js ("Reserved parts", "Still missing") */
+.inv-page h3.eyebrow {
+  margin-top: 36px !important;
+  margin-bottom: 4px;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------- */
+/* Lifecycle strip and return notice: inline text, no chips or boxes */
+/* ---------------------------------------------------------------- */
+.inv-page .lifecycle-strip { gap: 6px 0; margin: 0 0 16px; }
+.inv-page .lifecycle-chip {
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--inv-rule);
+  border-radius: 0;
+  background: none;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+.inv-page .lifecycle-chip:first-child { padding-left: 0; border-left: 0; }
+.inv-page .lifecycle-chip strong { color: var(--text); font-weight: 650; }
+
+.inv-page .notice {
+  margin-bottom: 16px;
+  padding: 2px 0 2px 14px;
+  border-radius: 0;
+  background: none;
+  border-left: 3px solid var(--amber);
+  font-size: 14px;
+}
+
+/* ---------------------------------------------------------------- */
+/* Tables: open rows on the page, hairlines between, bold figures    */
+/* ---------------------------------------------------------------- */
+.inv-page .data-table-wrap {
+  position: relative;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  border-top: 1px solid var(--inv-rule);
+}
+.inv-page .data-table { font-size: 15px; }
+.inv-page .data-table th {
+  padding: 14px 16px 12px;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-transform: none;
+  letter-spacing: 0;
+  border-bottom: 1px solid var(--inv-rule);
+}
+.inv-page .data-table td {
+  padding: var(--inv-row-y) 16px;
+  border-bottom: 1px solid var(--inv-rule);
+}
+.inv-page .data-table th:first-child,
+.inv-page .data-table td:first-child { padding-left: 16px; }
+.inv-page .data-table tr:last-child td { border-bottom: 1px solid var(--inv-rule); }
+.inv-page .data-table tbody tr { position: relative; }
+.inv-page .data-table tbody tr:hover { background: var(--inv-hot-tint); }
+.inv-page .data-table tbody tr:hover > td:first-child { box-shadow: inset 3px 0 0 var(--inv-hot); }
+.inv-page .data-table td.num,
+.inv-page .data-table td.r.num { font-weight: 650; color: var(--text); }
+.inv-page .data-table td .muted { font-weight: 400; }
+
+/* Part cell: bare icon and a strong name */
+.inv-page .part-cell { gap: 14px; }
+.inv-page .part-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+}
+.inv-page .part-icon svg { width: 24px; height: 24px; stroke-width: 1.4; }
+.inv-page tr:hover .part-icon { color: var(--inv-hot); }
+.inv-page .part-cell strong { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+.inv-page .part-cell small { margin-top: 2px; font-size: 13px; }
+.inv-page .spec-text { font-size: 14px; }
+
+/* Quantity stepper: flat, divided by hairlines */
+.inv-page .qty-stepper { background: none; border-color: var(--inv-rule-strong); }
+.inv-page .qty-stepper span { border-color: var(--inv-rule); font-weight: 650; }
+
+.inv-page .free-tag { padding: 0; background: none; color: var(--inv-hot); font-size: 14px; font-weight: 650; }
+.inv-page .row-actions { opacity: 0.6; }
+
+/* ---------------------------------------------------------------- */
+/* Best build under the parts table: a hero block, not a card        */
+/* ---------------------------------------------------------------- */
+.inv-page .top-build {
+  margin-top: 40px;
+  padding: 28px 0 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--inv-rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+.inv-page .top-build .eyebrow { color: var(--inv-hot); font-size: 15px; font-weight: 600; }
+.inv-page .top-build .section-title {
+  margin-top: 6px;
+  font-size: clamp(26px, 2.4vw, 34px);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.inv-page .top-build-why { margin-top: 8px; font-size: 16px; color: var(--text-2); }
+.inv-page .top-build-figs { gap: 0; }
+.inv-page .top-build-figs > div { padding: 0 24px; border-left: 1px solid var(--inv-rule); }
+.inv-page .top-build-figs > div:first-child { padding-left: 0; border-left: 0; }
+.inv-page .top-build-figs dt { font-size: 14px; color: var(--text-2); }
+.inv-page .top-build-figs dd { font-size: 28px; font-weight: 700; letter-spacing: -0.025em; }
+.inv-page .top-build-parts { margin-top: 20px; gap: 8px 20px; }
+.inv-page .part-chip { height: auto; padding: 0; border-radius: 0; background: none; font-size: 14px; white-space: normal; max-width: 100%; }
+.inv-page .part-chip.have { background: none; color: var(--text); font-weight: 600; }
+.inv-page .part-chip.need { border: 0; color: var(--text-3); }
+.inv-page .top-build .link-button { margin-top: 18px; color: var(--inv-hot); text-decoration-color: currentColor; font-weight: 600; }
+
+/* ---------------------------------------------------------------- */
+/* Suggested builds: open rows with a vermilion bar on the open one  */
+/* ---------------------------------------------------------------- */
+.inv-page .build-list {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--inv-rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+.inv-page .build-item { border-bottom: 1px solid var(--inv-rule); }
+.inv-page .build-item + .build-item { border-top: 0; }
+.inv-page .build-item summary { padding: 18px 16px; grid-template-columns: 20px minmax(0, 1fr) repeat(3, 132px); }
+.inv-page .build-item summary:hover { background: var(--inv-hot-tint); }
+.inv-page .build-item[open] summary { background: var(--inv-hot-tint); box-shadow: inset 3px 0 0 var(--inv-hot); }
+.inv-page .build-item[open] summary .chev { color: var(--inv-hot); }
+.inv-page .build-item h3 { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+.inv-page .build-item .tier { font-size: 13px; }
+.inv-page .build-fig span { font-size: 13px; color: var(--text-2); }
+.inv-page .build-fig strong { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.inv-page .build-body { padding: 16px 16px 24px 52px; gap: 28px; }
+.inv-page .build-why { font-size: 15px; }
+.inv-page .build-body h4 { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.inv-page .build-parts { font-size: 14.5px; }
+.inv-page .build-parts li { padding: 9px 0; }
+.inv-page .build-parts .have::before { border-radius: 0; width: 8px; height: 2px; background: var(--inv-hot); }
+.inv-page .build-parts .num { font-weight: 650; }
+
+/* ---------------------------------------------------------------- */
+/* eBay matches: columns separated by rules instead of cards         */
+/* ---------------------------------------------------------------- */
+.inv-page .match-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0 32px;
+  border-top: 1px solid var(--inv-rule);
+}
+.inv-page .match {
+  padding: 20px 0 24px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--inv-rule);
+  border-radius: 0;
+  box-shadow: none;
+  gap: 10px;
+}
+.inv-page .match .part-cell { min-width: 0; }
+.inv-page .match .thumb-box { width: 72px; height: 54px; border-radius: 0; background: none; }
+.inv-page .match .thumb-box img { object-fit: contain; }
+.inv-page .match h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+.inv-page .match h3 a { color: var(--text); }
+.inv-page .match h3 a:hover { color: var(--inv-hot); }
+.inv-page .match-reasons { font-size: 14px; }
+.inv-page .match .deal-figures { margin-top: 6px; padding-top: 14px; }
+.inv-page .deal-figures dt { font-size: 13px; color: var(--text-2); }
+.inv-page .deal-figures dd { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+
+/* "Still missing" list */
+.inv-page .plain-list { margin-top: 8px; border-top: 1px solid var(--inv-rule); font-size: 14.5px; }
+.inv-page .plain-list li { padding: 12px 0; border-bottom: 1px solid var(--inv-rule); align-items: baseline; }
+.inv-page .plain-list strong { color: var(--text); font-weight: 650; margin-right: 6px; }
+.inv-page .plain-list small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-3); }
+.inv-page .plain-list .num { color: var(--text); font-weight: 650; }
+
+/* Ledger status dots pick up vermilion when sold */
+.inv-page .status-text { font-size: 14px; }
+
+/* ---------------------------------------------------------------- */
+/* Empty states: no tile behind the icon                             */
+/* ---------------------------------------------------------------- */
+.inv-page .empty { padding: 64px 24px; border-bottom: 1px solid var(--inv-rule); }
+.inv-page .empty-art { background: none; box-shadow: none; border-radius: 0; color: var(--text-3); }
+.inv-page .empty strong { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.inv-page .empty > span { font-size: 15px; }
+
+/* ---------------------------------------------------------------- */
+/* Responsive                                                        */
+/* ---------------------------------------------------------------- */
+@media (max-width: 1180px) {
+  .inv-page .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .inv-page .metric:nth-child(4) { border-left: 0; padding-left: 0; }
+  .inv-page .metric:nth-child(n+4) { border-top: 1px solid var(--inv-rule); }
+  .inv-page .build-item summary { grid-template-columns: 20px minmax(0, 1fr) repeat(3, 112px); }
+}
+
+@media (max-width: 900px) {
+  .inv-page .page-head { align-items: flex-start; }
+  .inv-page .page-head .page-actions { width: 100%; }
+  .inv-page .metrics { margin-top: 24px; }
+  .inv-page .tabs { margin-top: 28px; }
+  .inv-page .top-build-figs { flex-wrap: wrap; row-gap: 12px; }
+  .inv-page .build-item summary { grid-template-columns: 20px minmax(0, 1fr) repeat(2, auto); gap: 12px; }
+  .inv-page .build-item summary .build-fig:not(.margin-fig):first-of-type { display: none; }
+  .inv-page .build-body { padding-left: 16px; grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .inv-page .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inv-page .metric { padding: 16px 12px 18px 16px; }
+  .inv-page .metric:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .inv-page .metric:nth-child(even) { border-left: 1px solid var(--inv-rule); }
+  .inv-page .metric:nth-child(4) { padding-left: 16px; }
+  .inv-page .metric:nth-child(n+3) { border-top: 1px solid var(--inv-rule); }
+  .inv-page .data-table td { padding: 14px 12px; }
+  .inv-page .data-table th { padding: 12px; }
+  .inv-page .part-cell strong { font-size: 15px; }
+  .inv-page .build-item summary { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .inv-page .build-item summary .build-fig:not(.margin-fig) { display: none; }
+  .inv-page .top-build-figs dd { font-size: 22px; }
+  .inv-page .top-build-figs > div { padding: 0 16px; }
+  .inv-page .match-grid { grid-template-columns: 1fr; }
+}

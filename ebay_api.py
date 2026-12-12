@@ -250,6 +250,11 @@ def parse_item(item):
         "condition": item.get("condition", "Not specified"),
         "listing_url": item.get("itemWebUrl", ""),
         "best_offer": "BEST_OFFER" in buying_options,
+        "buying_options": buying_options,
+        "condition_id": str(item.get("conditionId") or ""),
+        # A multi-variation listing's summary price can belong to another variation.
+        "item_group": bool(item.get("itemGroupHref") or item.get("itemGroupType") or item.get("primaryItemGroup")),
+        "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "created": created_str,
         "created_dt": created,
         "post_date": format_time_ago(created) if created else "N/A",
@@ -281,7 +286,18 @@ def get_item(link_or_number):
     listing.pop("created_dt")
     listing["specifics"] = specifics_lines(item.get("localizedAspects", []))
     listing["description"] = html_to_lines(item.get("description") or item.get("shortDescription") or "")
+    listing["condition_description"] = html.unescape(str(item.get("conditionDescription") or "")).strip()
+    listing["availability"] = availability(item)
     return listing
+
+
+def availability(item):
+    """eBay's availability status for the buyer ("IN_STOCK", "OUT_OF_STOCK", ...), or "" when not given."""
+    for entry in item.get("estimatedAvailabilities") or []:
+        status = entry.get("estimatedAvailabilityStatus") if isinstance(entry, dict) else None
+        if status:
+            return str(status).upper()
+    return ""
 
 
 # Item specifics and descriptions fetched during scans, by item number. A listing's description rarely
@@ -343,6 +359,11 @@ def get_details(item_id):
     try:
         item = get_item(item_id)
         details = {"specifics": item["specifics"], "description": item["description"]}
+        # Seller condition notes and the item's condition, for the deal decision. Only when eBay sent them,
+        # so an empty value never overwrites what the search summary said.
+        for key in ("condition_description", "condition_id", "condition", "buying_options", "item_group"):
+            if item.get(key):
+                details[key] = item[key]
     except Exception as e:
         print(f"Couldn't load details for {item_id}: {e}")
         return {"specifics": [], "description": []}  # not cached, so the next scan tries again
@@ -375,17 +396,20 @@ def html_to_lines(html_text):
 
 
 def search_listings(category_id, *, age_hours=None, paginate=False, report=None,
-                    q=None, min_price=None, max_price=None, limit=None):
+                    q=None, min_price=None, max_price=None, limit=None, max_pages=None, budget_reserve=None):
     """Active fixed-price listings. Paginated searches cover the requested start-date window.
 
     eBay caps each search at 10,000 results; report incomplete coverage rather than claiming all.
+    max_pages: stop after this many pages. budget_reserve: stop paging when fewer daily calls remain.
+    Either stop marks the report incomplete and sets report["stop_reason"] ("page_limit", "daily_budget",
+    "result_cap", "api_error", "pagination_error"); a search that saw its whole window has stop_reason "".
     """
     age_hours = config.MAX_LISTING_AGE_HOURS if age_hours is None else age_hours
     end = datetime.now(timezone.utc)
     cutoff = end - timedelta(hours=age_hours)
     report = report if report is not None else {}
     report.update(category_id=category_id, age_hours=age_hours, pages=0, fetched=0, invalid_listings=0,
-                  complete=False, date_unknown=0, warnings=[],
+                  complete=False, date_unknown=0, warnings=[], stop_reason="", coverage_note="", q=q or "",
                   since=cutoff.isoformat(), through=end.isoformat())
     filters = [
         "buyingOptions:{FIXED_PRICE}",   # auctions show the current bid, not the final price
@@ -426,6 +450,7 @@ def search_listings(category_id, *, age_hours=None, paginate=False, report=None,
             if not listings:
                 raise
             report["warnings"].append(f"Search stopped at offset {offset}: {exc}")
+            report["stop_reason"] = "api_error"
             break
         report["pages"] += 1
         report["total"] = body.get("total", 0)
@@ -456,18 +481,33 @@ def search_listings(category_id, *, age_hours=None, paginate=False, report=None,
             listings.append(listing)
         if not paginate:
             report["complete"] = not body.get("next") and body.get("total", len(items)) <= page_size
+            if not report["complete"]:
+                report["stop_reason"] = "page_limit"
             break
         if not body.get("next"):
             if body.get("total", 0) > offset + len(items):
                 report["warnings"].append("eBay ended pagination before its reported total. Coverage is incomplete.")
+                report["stop_reason"] = "pagination_error"
             report["complete"] = not report["warnings"]
             break
         if not items or not new_ids:
             report["warnings"].append("eBay repeated a page or returned an empty page before the search ended.")
+            report["stop_reason"] = "pagination_error"
             break
         offset += page_size
         if offset >= 10000:
             report["warnings"].append("Reached eBay's 10,000-result search limit. Coverage is incomplete.")
+            report["stop_reason"] = "result_cap"
+            break
+        if max_pages is not None and report["pages"] >= max_pages:
+            # Partial coverage, not an error: the report says so and the scan keeps going.
+            report["coverage_note"] = (f"Stopped after {report['pages']} page(s), the page limit for this search. "
+                                       f"About {max(0, body.get('total', 0) - offset)} older results in the window not read.")
+            report["stop_reason"] = "page_limit"
+            break
+        if budget_reserve is not None and budget_exhausted(reserve=budget_reserve):
+            report["warnings"].append("Stopped paging to keep the daily eBay API reserve. Coverage is incomplete.")
+            report["stop_reason"] = "daily_budget"
             break
     print(f"Category {category_id}: {len(listings)} listings, {report['pages']} pages, last {age_hours} hours")
     return listings

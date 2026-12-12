@@ -1,0 +1,5 @@
+Design mock stand-ins. Photos from Unsplash, available under the Unsplash License.
+
+hero.jpg. sdl sanjaya (@sdlsanjaya), "A computer case sitting on top of a desk". https://unsplash.com/photos/a-computer-case-sitting-on-top-of-a-desk-VBVtNgkA3ak
+white.jpg. Brian J. Tromp, "A computer case sitting on top of a wooden table". https://unsplash.com/photos/a-computer-case-sitting-on-top-of-a-wooden-table-8HZ4pnu5-Rw
+rgb.jpg. Andy Holmes, "Black and blue computer tower". https://unsplash.com/photos/black-and-blue-computer-tower-EOAKUQcsFIU

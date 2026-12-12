@@ -127,7 +127,7 @@ class PriceTableTest(TempDir):
 
         row = self.table("cpu_price_table.csv")["Core i7-8700"]
         self.assertEqual(float(row["value"]), 70.0)
-        self.assertEqual(int(row["sales"]), 4)
+        self.assertEqual(int(row["sales"]), 3)  # the accepted offer's paid price is unknown, so it is not a sale here
         self.assertEqual(int(row["used_for_value"]), 3)
         self.assertEqual(row["flag"], "")
         with open(os.path.join(self.dir, "cpu_sales_clean.csv"), newline="", encoding="utf-8") as source:
@@ -136,13 +136,13 @@ class PriceTableTest(TempDir):
         self.assertIn("not pre-owned", statuses)
         self.assertIn("older than 90 days", statuses)
 
-    def test_thin_data_keeps_best_offer_sales_and_is_flagged_low(self):
+    def test_thin_data_never_uses_best_offer_asking_prices(self):
         title = "Intel Core i5-8500"
         page = (sale_block("Nov 20, 2026", title, "$30.00")
                 + sale_block("Nov 19, 2026", title, "$50.00", extra=["or Best Offer"]))
         sold_parser.main([self.write("p.txt", page)], "cpu")
         row = self.table("cpu_price_table.csv")["Core i5-8500"]
-        self.assertEqual((float(row["value"]), row["flag"]), (40.0, "low data"))
+        self.assertEqual((float(row["value"]), int(row["sales"]), row["flag"]), (30.0, 1, "low data"))
 
     def test_rebuilt_prices_csv_loads_and_prices_parts(self):
         page = "".join(sale_block(f"Nov {d}, 2026", "MSI B450 TOMAHAWK MAX ATX", f"${v}.00")

@@ -131,23 +131,31 @@ class MinSpecFilterTests(unittest.TestCase):
             self.assertFalse(old["meets_min_spec"])
             self.assertIn("i5-9400F", old["min_spec_note"])
 
-    def test_alerts_skip_below_min_spec_by_default(self):
+    def test_alerts_follow_deal_decision_not_profit(self):
+        # Min spec and profit are scanner inputs. Alerts follow only the scanner's deal_decision.
+        decision = {"eligible": True, "delivered_cents": 5000, "market_cents": 8000, "discount_pct": 37.5,
+                    "sample_count": 8, "expires_at": "2999-01-01T00:00:00Z",
+                    "condition_evidence": ["Seller: tested working"]}
         listings = [
             {"item_id": "1", "title": "GTX 1060 6GB", "price": 20.0, "profit": 50.0,
-             "confidence": "high", "flip_ready": True, "meets_min_spec": False},
+             "confidence": "high", "flip_ready": True, "meets_min_spec": False,
+             "deal_decision": {"eligible": False, "reasons": ["below minimum spec"]}},
             {"item_id": "2", "title": "GTX 1070", "price": 50.0, "profit": 50.0,
+             "confidence": "high", "flip_ready": True, "meets_min_spec": True, "deal_decision": decision},
+            {"item_id": "3", "title": "GTX 1080", "price": 60.0, "profit": 90.0,
              "confidence": "high", "flip_ready": True, "meets_min_spec": True},
         ]
-        cands = alerts.filter_alert_candidates(listings, min_profit=20.0, sent_map={}, triage_state={})
+        cands = alerts.filter_alert_candidates(listings, sent_map={}, triage_state={})
         self.assertEqual([c["item_id"] for c in cands], ["2"])
 
-    def test_api_deals_exposes_max_high_conf_loss(self):
+    def test_api_deals_uses_discount_rule_not_profit_targets(self):
         with mock.patch.dict(app.SCAN_CACHE, at=0.0, result=None, clear=True), \
                 mock.patch("app.scan_all", return_value=([], [])):
             client = app.app.test_client()
             res = client.get("/api/deals").get_json()
-            self.assertEqual(res["max_high_conf_loss"], config.MAX_HIGH_CONF_LOSS)
-            self.assertEqual(res["max_high_conf_loss"], -10.0)
+            self.assertEqual(res["min_discount_pct"], config.DEAL_MIN_DISCOUNT_PCT)
+            for old in ("min_profit", "min_local_flip_profit", "max_high_conf_loss"):
+                self.assertNotIn(old, res)
 
 
 if __name__ == "__main__":

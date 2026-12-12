@@ -27,10 +27,10 @@
         <label class="select-field">
           <span class="visually-hidden">Sort</span>
           <select id="sort_by" aria-label="Sort">
-            <option value="profit" selected>Highest profit</option>
-            <option value="inventory_match">Inventory match first</option>
+            <option value="match" selected>Build matches first</option>
+            <option value="discount">Biggest discount</option>
+            <option value="delivered">Lowest delivered cost</option>
             <option value="newest">Newest first</option>
-            <option value="price_asc">Lowest price</option>
           </select>
         </label>
 
@@ -42,49 +42,25 @@
           <div id="filters-panel" class="popover filters-panel" role="region" aria-label="Filters" hidden>
             <div class="popover-section">
               <div class="popover-row">
-                <label class="popover-label" for="min_profit">Profit target</label>
-                <select id="min_profit">
-                  <option value="20">$20</option>
-                  <option value="15">$15</option>
-                  <option value="10">$10</option>
-                  <option value="5">$5</option>
-                  <option value="0">$0</option>
+                <label class="popover-label" for="min_discount">Minimum discount</label>
+                <select id="min_discount">
+                  <option value="10">10%</option>
                 </select>
               </div>
-              <p class="popover-note" id="target-note">Listings at or above the target count as deals. The rest are near misses.</p>
+              <p class="popover-note" id="discount-note">Delivered cost below the used sold median. The scanner never shows less than the rule minimum.</p>
             </div>
             <div class="popover-section switches">
-              <label class="switch-row" title="Intel: i7-8700 / i5-10400 / i3-12100 · AMD: Ryzen 5 2600 / 7 2700 · NVIDIA: GTX 1070 / 1660 · AMD: RX 5600 XT / Vega 56">
-                <span><strong>2026 minimum specs</strong><small>Skip CPUs and GPUs below i5-10400 or GTX 1070 class</small></span>
-                <input type="checkbox" class="switch" id="min_spec_only" checked>
-              </label>
               <label class="switch-row">
-                <span><strong>Hide confident losses</strong><small>High-confidence listings that lose $10 or more</small></span>
-                <input type="checkbox" class="switch" id="hide_hc_loss" checked>
-              </label>
-              <label class="switch-row">
-                <span><strong>Hide low confidence</strong><small>Thin comparable sales or a part that could not be identified</small></span>
-                <input type="checkbox" class="switch" id="hide_low">
-              </label>
-              <label class="switch-row">
-                <span><strong>Flip-ready only</strong><small>Modern, complete and not flagged for damage</small></span>
-                <input type="checkbox" class="switch" id="flip_only">
-              </label>
-              <label class="switch-row">
-                <span><strong>Matches my shelf</strong><small>Fills a slot in a build from your inventory</small></span>
+                <span><strong>Needed for my builds</strong><small>Only parts that fill a slot in a build from your inventory</small></span>
                 <input type="checkbox" class="switch" id="shelf_only">
               </label>
               <label class="switch-row">
-                <span><strong>Show near misses</strong><small>List listings under the target below the deals</small></span>
-                <input type="checkbox" class="switch" id="show_near" checked>
-              </label>
-              <label class="switch-row">
-                <span><strong>Show dismissed</strong><small>Include listings you dismissed or bought</small></span>
+                <span><strong>Show dismissed</strong><small>Include deals you dismissed or bought</small></span>
                 <input type="checkbox" class="switch" id="show_dismissed">
               </label>
             </div>
             <div class="popover-section">
-              <p class="popover-label">Presets</p>
+              <p class="popover-label">Saved filters</p>
               <div id="presets" class="preset-list"></div>
               <div class="popover-foot">
                 <button type="button" id="save-preset" class="link-button">Save current filters</button>
@@ -112,7 +88,7 @@
     <section id="hero" hidden>
       <div class="page-head">
         <div>
-          <h1 class="page-title">Deal scanner</h1>
+          <h1 class="page-title">Advanced scanner</h1>
           <p class="page-meta">
             <span id="scan-meta"></span>
             <span id="api-usage"></span>
@@ -122,16 +98,7 @@
           </p>
         </div>
         <div class="page-actions">
-          <div class="strategy-field">
-            <span class="strategy-label" id="strategy-label">Value listings by</span>
-            <div class="strategy-toggle" role="group" aria-labelledby="strategy-label">
-              <button type="button" data-strategy="parts" aria-pressed="true" title="Buy the listing and sell its parts separately">Resell parts</button>
-              <button type="button" data-strategy="flip" aria-pressed="false" title="Complete it into a gaming PC and sell it locally">Build &amp; flip PC</button>
-            </div>
-          </div>
-          <span class="action-divider" aria-hidden="true"></span>
-          <button type="button" id="load-auctions" class="btn btn-ghost">Ending auctions</button>
-          <button type="button" id="send-alerts" class="btn btn-ghost">Check alerts</button>
+          <button type="button" id="load-auctions" class="btn btn-ghost" title="Specialist view. Auctions never count as deals.">Ending auctions</button>
           <button type="button" id="fast-scan" class="btn" title="Scan listings posted in the past 2 hours">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7z"/></svg>
             Fast scan
@@ -144,32 +111,35 @@
       </div>
 
       <p id="coverage-warning" class="notice" hidden></p>
+      <p id="monitor-warning" class="notice" hidden></p>
 
       <div id="scan-details" class="diagnostics" hidden>
         <div id="coverage" class="diagnostics-scroll"></div>
-        <p class="diagnostics-foot">Active US fixed-price listings. Part values come from prices.csv and active Buy-It-Now floors. They are estimates, not guaranteed resale proceeds, and exclude resale fees, repairs and pickup.</p>
+        <div id="decision-diagnostics" class="diagnostics-scroll"></div>
+        <div id="monitor-details" class="diagnostics-scroll"></div>
+        <p class="diagnostics-foot">Active US fixed-price listings of used GPUs, CPUs, motherboards and RAM kits. A deal costs at least the minimum discount less, delivered, than the median of dated used sales. Rejected listings appear here only as counts. Open any listing in the evaluator to see why it was rejected.</p>
       </div>
 
-      <div class="metrics" aria-label="Scan metrics">
+      <div class="metrics" aria-label="Deal metrics">
         <div class="metric">
-          <span class="metric-label">Listings in view</span>
-          <strong class="metric-value" id="kpi-scanned">—</strong>
-          <span class="metric-note" id="kpi-scanned-note"></span>
+          <span class="metric-label">Live deals</span>
+          <strong class="metric-value" id="kpi-deals">—</strong>
+          <span class="metric-note" id="kpi-deals-note"></span>
         </div>
         <div class="metric">
-          <span class="metric-label" id="kpi-clearing-label">Clear your target</span>
-          <strong class="metric-value" id="kpi-clearing">—</strong>
-          <span class="metric-note" id="kpi-clearing-note"></span>
-        </div>
-        <div class="metric">
-          <span class="metric-label" id="kpi-top-label">Best confident profit</span>
-          <strong class="metric-value" id="kpi-top">—</strong>
-          <span class="metric-note" id="kpi-top-note"></span>
+          <span class="metric-label">Best discount</span>
+          <strong class="metric-value" id="kpi-best">—</strong>
+          <span class="metric-note" id="kpi-best-note"></span>
         </div>
         <div class="metric">
           <span class="metric-label">Cost to buy every deal</span>
           <strong class="metric-value" id="kpi-spend">—</strong>
-          <span class="metric-note">Price, shipping and tax</span>
+          <span class="metric-note">Delivered, with shipping and tax</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Monitoring</span>
+          <strong class="metric-value" id="kpi-monitor">—</strong>
+          <span class="metric-note" id="kpi-monitor-note"></span>
         </div>
       </div>
     </section>
@@ -178,8 +148,8 @@
     <div id="loading" class="loading-skeleton" aria-busy="true" aria-live="polite">
       <div class="page-head">
         <div>
-          <h1 class="page-title">Deal scanner</h1>
-          <p class="page-meta"><span class="spinner spinner-sm" aria-hidden="true"></span><span>Scanning eBay and pricing parts. The first scan can take several minutes.</span></p>
+          <h1 class="page-title">Advanced scanner</h1>
+          <p class="page-meta"><span class="spinner spinner-sm" aria-hidden="true"></span><span>Scanning eBay and checking prices. The first scan can take several minutes.</span></p>
         </div>
       </div>
       <div class="metrics" aria-hidden="true">
@@ -197,33 +167,17 @@
     </div>
     <div id="deals-container" class="container" hidden></div>
 
-    <div class="results-head near-head" id="near-head" hidden>
-      <h2 class="section-title">Near misses</h2>
-      <p id="near-count" class="deals-count"></p>
+    <div class="results-head near-head" id="auctions-head" hidden>
+      <h2 class="section-title">Ending auctions</h2>
+      <p class="deals-count">A current bid is not a purchase price, so auctions are never counted as deals. Check each one in the deal desk.</p>
     </div>
-    <div id="near-container" class="container" hidden></div>
-    <div class="more-row" id="near-more-row" hidden><button type="button" id="near-more" class="btn"></button></div>
-
-    <section id="overview" class="panel chart-panel" hidden>
-      <div class="panel-head">
-        <h2>Price against parts value</h2>
-        <ul class="legend">
-          <li><span class="key deal"></span>Clears <span id="legend-min">$20</span> reselling parts</li>
-          <li><span class="key"></span>Below target</li>
-          <li><span class="key ring"></span>Low confidence</li>
-        </ul>
-      </div>
-      <div class="chart-wrap">
-        <div id="chart" class="chart" role="img" aria-label="Each listing plotted by what it costs against what its parts sell for"></div>
-        <div id="chart-tip" class="chart-tip" hidden></div>
-      </div>
-      <p class="chart-note">Dots above the dashed line make money reselling parts. Click one to jump to its listing.</p>
-    </section>
+    <div id="auctions-container" class="container" hidden></div>
   </main>
 
-  <footer>Part values are undated estimates from prices.csv and active Buy-It-Now floors. Confirm resale value in the deal desk before buying.</footer>
+  <footer>Market prices are medians of dated used sales. Seller condition claims are quoted, not tested. Test every part on arrival.</footer>
 
   <script src="/static/parts.js"></script>
+  <script src="/static/deal-view.js"></script>
   <script src="/static/main.js"></script>
 </body>
 </html>

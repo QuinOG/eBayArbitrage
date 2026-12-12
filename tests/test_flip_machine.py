@@ -10,6 +10,7 @@ import compat
 import config
 import ebay_api
 import inventory
+from tests.inventory_fixtures import with_decision
 import local_flip
 import scanner
 import triage
@@ -126,6 +127,8 @@ class TestFlipMachineCore(unittest.TestCase):
     # --- #4: High-confidence alerts with pre-calculated buy limits ---
 
     def test_alerts_gate_low_confidence_and_include_buy_limits(self):
+        # The scanner's deal_decision is the only fixed price gate. Confidence, shipping and
+        # local flip figures without an eligible decision never alert.
         deals = [
             {
                 "item_id": "low1", "title": "RTX 3070", "price": 150.0, "shipping": 0.0, "tax": 11.25,
@@ -134,12 +137,18 @@ class TestFlipMachineCore(unittest.TestCase):
             {
                 "item_id": "ship1", "title": "RTX 3070", "price": 150.0, "shipping": 0.0, "tax": 11.25,
                 "profit": 80.0, "confidence": "high", "flip_ready": True, "shipping_unknown": True,
+                "deal_decision": {"eligible": False, "reasons": ["shipping unknown"]},
             },
             {
                 "item_id": "ok1", "title": "EVGA RTX 3070 8GB", "price": 180.0, "shipping": 10.0, "tax": 14.25,
                 "profit": 5.0, "parts_value": 209.0, "confidence": "high", "flip_ready": True,
                 "shipping_unknown": False,
                 "parts": [{"part": "gpu", "model": "RTX 3070 8GB", "value": 209.0, "confidence": "high", "kind": "active_bin"}],
+                "deal_decision": {
+                    "eligible": True, "variant": "RTX 3070 8GB", "delivered_cents": 19000, "market_cents": 24000,
+                    "discount_pct": 20.83, "sample_count": 11, "max_delivered_cents": 21600,
+                    "expires_at": "2999-01-01T00:00:00Z", "condition_evidence": ["Seller: works perfectly"],
+                },
                 "local_flip": {
                     "applicable": True, "is_local_deal": True, "local_profit": 165.0, "local_roi_pct": 28.0,
                     "est_local_sale": 740.0, "total_build_cost": 575.0, "target_gpu": "RTX 3070", "target_platform": "AM4",
@@ -152,15 +161,15 @@ class TestFlipMachineCore(unittest.TestCase):
 
         embed = alerts.build_discord_embed(cands[0])
         field_names = [f["name"] for f in embed["fields"]]
-        self.assertIn("Max BIN (item)", field_names)
-        self.assertIn("Suggested Offer", field_names)
-        self.assertIn("Max Auction Bid", field_names)
+        self.assertIn("Delivered", field_names)
+        self.assertIn("Market", field_names)
+        self.assertIn("Limit", field_names)
 
         msg = alerts.build_email_message(cands, {}, "a@b.com", "a@b.com")
         plain = msg.get_body(preferencelist=("plain",)).get_content()
-        self.assertIn("Max BIN $249.00", plain)
-        self.assertIn("Suggested Offer $219.12", plain)
-        self.assertIn("Max Bid $221.63", plain)
+        self.assertIn("$190.00 delivered, 20.8% below $240.00", plain)
+        self.assertIn("Limit $216.00 delivered", plain)
+        self.assertIn("Estimated local build profit +$165 (estimate only", plain)
 
     # --- #3: Compatibility catalog & inventory-driven scanner ---
 
@@ -212,16 +221,27 @@ class TestFlipMachineCore(unittest.TestCase):
                 "flags": [],
             },
         ]
+        live = [with_decision(x) for x in live]
         matches = inventory.suggest_purchases(items, live, triage_state={"dismissed": {}, "bought": {}})
         self.assertEqual([m["item_id"] for m in matches], ["mb1"])
         # Still missing a GPU, so completes_build must stay False until all 4 core slots are covered.
         self.assertFalse(matches[0]["completes_build"])
-        # Once user also owns a GPU, buying the matching AM4 board completes all 4 core slots!
         items_with_gpu = items + [
             inventory.normalize_item({"category": "gpu", "name": "EVGA RTX 3070 8GB", "quantity": 1, "unit_cost": 200.0})
         ]
         matches_full = inventory.suggest_purchases(items_with_gpu, live, triage_state={"dismissed": {}, "bought": {}})
-        self.assertTrue(matches_full[0]["completes_build"])
+        # All 4 core slots are covered, but a Ryzen 5000 CPU on a B550 board needs a BIOS check,
+        # so the listing cannot claim to complete the build.
+        self.assertTrue(matches_full[0]["core_covered"])
+        self.assertFalse(matches_full[0]["completes_build"])
+        self.assertEqual(matches_full[0]["fit_status"], "needs_verification")
+        self.assertTrue(any("BIOS" in c["reason"] for c in matches_full[0]["fit_checks"]))
+        # A Ryzen 3000 CPU is supported on B550's launch BIOS, so the combination is verified.
+        items_3600 = [it for it in items_with_gpu if it["category"] != "cpu"] + [
+            inventory.normalize_item({"category": "cpu", "name": "Ryzen 5 3600", "quantity": 1, "unit_cost": 60.0})
+        ]
+        matches_3600 = inventory.suggest_purchases(items_3600, live, triage_state={"dismissed": {}, "bought": {}})
+        self.assertTrue(matches_3600[0]["completes_build"])
 
 
 class TestFlipMachineRound2(unittest.TestCase):
@@ -331,7 +351,7 @@ class TestFlipMachineRound2(unittest.TestCase):
                 "confidence": "high", "parts": [{"part": "ram", "model": "DDR5 Desktop 32GB", "value": 85.0}],
                 "flags": [],
             }
-            recs = inventory.suggest_purchases([updated], [ram_listing], triage_state={"dismissed": {}, "bought": {}})
+            recs = inventory.suggest_purchases([updated], [with_decision(ram_listing)], triage_state={"dismissed": {}, "bought": {}})
             self.assertEqual([r["item_id"] for r in recs], ["ram5"])
             self.assertIn("DDR5", recs[0]["reasons"][0])
 
@@ -379,13 +399,15 @@ class TestFlipMachineRound2(unittest.TestCase):
             },
         ]
         cands = alerts.filter_alert_candidates(deals, sent_map={}, triage_state={"dismissed": {}, "bought": {}})
-        self.assertEqual({c["item_id"] for c in cands}, {"combo_lf", "auc_soon"})
+        # A strong local flip estimate no longer bypasses the market rule; auctions keep their own gate.
+        self.assertEqual({c["item_id"] for c in cands}, {"auc_soon"})
 
-        # Ensure negative part spread never prints "+$-9.00"
-        msg = alerts.build_email_message([deals[0]], {}, "a@b.com", "a@b.com")
+        # Signed formatting never prints "+$-9.00"
+        self.assertEqual(alerts._signed(-9.0), "-$9.00")
+        msg = alerts.build_email_message([deals[2]], {}, "a@b.com", "a@b.com")
         plain = msg.get_body(preferencelist=("plain",)).get_content()
         self.assertNotIn("+$-", plain)
-        self.assertIn("Spread: -$9.00", plain)
+        self.assertIn("Max auction bid $200.00", plain)
 
     def test_merge_into_scan_cache_and_central_api_usage(self):
         app_module.SCAN_CACHE["result"] = ([{"item_id": "old1", "title": "Old GPU", "profit": 10.0}], [], [])

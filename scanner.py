@@ -798,143 +798,198 @@ def classify_flip_ready(listing, parts, flags):
     return True, ""
 
 
-# --- Minimum PC Flipping Filters — 2026 ---
-# Intel CPU:  i7-8700 / i5-10400 / i3-12100
-# AMD CPU:    Ryzen 5 2600 / Ryzen 7 2700
-# NVIDIA GPU: GTX 1070 / GTX 1660
-# AMD GPU:    RX 5600 XT / RX Vega 56
+# --- Gaming hardware minimums ---
+# The floors live in config.GAMING_MIN_SPEC so they can be changed without touching code.
+# Defaults: Intel i7-8700 / i5-10400 / i3-12100, Ryzen 5 2600 / Ryzen 7 2700, GTX 1070 / GTX 1660,
+# RX 5600 XT / RX Vega 56, Arc A580 / B570, no DDR3 or LGA1151-v1 / HEDT / A320 boards, DDR4+ desktop RAM.
 _LEGACY_CPU_RE = re.compile(
     r"\b(?:xeon|pentium|celeron|core\s*2|atom|athlon|phenom|fx[-\s]?\d{3,4}|a[468]|a1[02]|"
     r"threadripper|epyc|sempron|opteron)\b",
-    re.IGNORECASE,
-)
-_LEGACY_MOBO_RE = re.compile(
-    r"\b(?:H110|B150|H170|Z170|Q150|Q170|B250|H270|Z270|Q250|Q270|"
-    r"X79|X99|X299|X399|TRX40)[A-Z0-9-]*\b",
     re.IGNORECASE,
 )
 _WORKSTATION_GPU_RE = re.compile(
     r"^(?:RTX\s+A\d+|Quadro\b|Tesla\b|T(?:400|600|1000)\b)",
     re.IGNORECASE,
 )
+AMD_SUFFIX_RANK = {"": 0, "GRE": 1, "XT": 2, "XTX": 3}
+
+
+def min_spec(key):
+    return config.GAMING_MIN_SPEC[key]
+
+
+def _intel_cpu_key(text):
+    """(tier, model number) for "i7-8700", "Core i5-10400F", or None."""
+    m = re.match(r"^(?:Core\s+)?i([3579])[\s-]?(\d{4,5})([a-z]{0,3})$", text.strip(), re.IGNORECASE)
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def _amd_gpu_rank(text):
+    """Sort key for "RX 5600 XT": model number then suffix (GRE < XT < XTX), or None."""
+    m = re.match(r"^RX\s+(\d{4})(?:\s+(XTX|XT|GRE))?\b", text.strip(), re.IGNORECASE)
+    return (int(m[1]), AMD_SUFFIX_RANK[(m[2] or "").upper()]) if m else None
 
 
 def cpu_meets_min_spec(model):
-    """Return (meets_minimum, reason) for a parsed CPU model under 2026 PC flipping minimums."""
+    """Return (meets_minimum, reason) for a parsed CPU model under config.GAMING_MIN_SPEC."""
     m_str = (model or "").strip()
     if not m_str:
         return True, ""
     if MOBILE_CPU.search(m_str):
         return False, f"Mobile CPU ({m_str})"
-    if re.match(r"^Core\s+Ultra\s+[579]\s+\d{3}", m_str, re.IGNORECASE):
-        return True, ""
-    m = re.match(r"^(?:Core\s+)?i([3579])[\s-]?(\d{4,5})([a-z]{0,3})$", m_str, re.IGNORECASE)
+    m = re.match(r"^Core\s+Ultra\s+([3579])\s+\d{3}", m_str, re.IGNORECASE)
     if m:
-        tier = int(m[1])
-        num = int(m[2])
+        if int(m[1]) >= min_spec("core_ultra_min_tier"):
+            return True, ""
+        return False, f"Below minimum Intel CPU ({m_str}; min Core Ultra {min_spec('core_ultra_min_tier')})"
+    key = _intel_cpu_key(m_str)
+    if key:
+        allowed = {_intel_cpu_key(a) for a in min_spec("intel_cpu_allow")}
+        if key in allowed:
+            return True, ""
+        tier, num = key
         gen = num // 1000
-        if gen >= 12:
-            if tier >= 5 or (tier == 3 and num >= 12100):
-                return True, ""
-            return False, f"Below minimum Intel CPU ({m_str}; min i3-12100)"
-        if gen in (10, 11):
-            if tier >= 7 or (tier == 5 and num >= 10400):
-                return True, ""
-            return False, f"Below minimum Intel CPU ({m_str}; min i5-10400)"
-        if gen in (8, 9):
-            if tier >= 9 or (tier == 7 and (num >= 8700 or num == 8086)):
-                return True, ""
-            return False, f"Below minimum Intel CPU ({m_str}; min i7-8700)"
-        return False, f"Below minimum Intel CPU ({m_str}; min i7-8700)"
+        floors = min_spec("intel_cpu_floors")
+        band = max((g for g in floors if g <= gen), default=None)
+        if band is None:
+            lowest = floors[min(floors)]
+            return False, f"Below minimum Intel CPU ({m_str}; generation {gen} is too old, min {lowest})"
+        floor_tier, floor_num = _intel_cpu_key(floors[band])
+        if tier > floor_tier or (tier == floor_tier and num >= floor_num):
+            return True, ""
+        return False, f"Below minimum Intel CPU ({m_str}; min {floors[band]})"
     m = re.match(r"^Ryzen\s+([3579])\s+(?:PRO\s+)?(\d{4})([a-z0-9]{0,4})$", m_str, re.IGNORECASE)
     if m:
-        tier = int(m[1])
-        num = int(m[2])
-        if tier >= 5 and num >= 2600:
+        if int(m[1]) >= min_spec("ryzen_min_tier") and int(m[2]) >= min_spec("ryzen_min_number"):
             return True, ""
-        return False, f"Below minimum AMD CPU ({m_str}; min Ryzen 5 2600 / Ryzen 7 2700)"
+        return False, (f"Below minimum AMD CPU ({m_str}; min Ryzen {min_spec('ryzen_min_tier')} "
+                       f"{min_spec('ryzen_min_number')})")
     if _LEGACY_CPU_RE.search(m_str):
         return False, f"Legacy or server CPU ({m_str})"
     return True, ""
 
 
 def gpu_meets_min_spec(model):
-    """Return (meets_minimum, reason) for a parsed GPU model under 2026 PC flipping minimums."""
+    """Return (meets_minimum, reason) for a parsed GPU model under config.GAMING_MIN_SPEC."""
     m_str = (model or "").strip()
     if not m_str:
         return True, ""
     base = re.sub(r"\s+(?:\d+GB|\(VRAM unknown\))$", "", m_str, flags=re.IGNORECASE).strip()
     if _WORKSTATION_GPU_RE.match(base):
         return False, f"Workstation GPU ({m_str})"
-    m = re.match(r"^RTX\s+(\d{4})\b", base, re.IGNORECASE)
-    if m:
-        if int(m[1]) >= 2060:
-            return True, ""
-        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
-    m = re.match(r"^GTX\s+(\d{3,4})\b", base, re.IGNORECASE)
+    m = re.match(r"^(?:RTX|GTX)\s+(\d{3,4})\b", base, re.IGNORECASE)
     if m:
         num = int(m[1])
-        if num >= 1660 or (1070 <= num <= 1080):
-            return True, ""
-        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
-    if re.match(r"^GT\s+\d+", base, re.IGNORECASE):
-        return False, f"Below minimum NVIDIA GPU ({m_str}; min GTX 1070 / GTX 1660)"
-    m = re.match(r"^(?:RX\s+)?Vega\s+(\d+)\b", base, re.IGNORECASE)
-    if m:
-        if int(m[1]) >= 56:
-            return True, ""
-        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
-    if re.match(r"^Radeon\s+VII\b", base, re.IGNORECASE):
-        return True, ""
-    m = re.match(r"^RX\s+(\d{3,4})(?:\s+(XTX|XT|GRE))?\b", base, re.IGNORECASE)
-    if m:
-        num = int(m[1])
-        suf = (m[2] or "").upper()
-        if num >= 7000:
-            ok = num >= 7600
-        elif num >= 6000:
-            ok = num >= 6600
-        elif num >= 5000:
-            ok = num >= 5700 or (num == 5600 and suf == "XT")
+        floors = min_spec("nvidia_gpu_floors")
+        series = num // 100 if num >= 1000 else 0  # 3-digit cards (GTX 970) are older than every series
+        if series in floors:
+            ok = num >= floors[series]
+        elif series > max(floors):  # a series newer than the config: same tier as the newest floor
+            ok = num % 100 >= floors[max(floors)] % 100
         else:
             ok = False
         if ok:
             return True, ""
-        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
-    if re.match(r"^(?:R[579]\s+\d{3}X?|HD\s+\d{4})\b", base, re.IGNORECASE):
-        return False, f"Below minimum AMD GPU ({m_str}; min RX 5600 XT / RX Vega 56)"
+        return False, f"Below minimum NVIDIA GPU ({m_str}; min {', '.join(str(v) for v in floors.values())})"
+    if re.match(r"^GT\s+\d+", base, re.IGNORECASE):
+        return False, f"Below minimum NVIDIA GPU ({m_str}; GT cards are not gaming cards)"
+    m = re.match(r"^(?:RX\s+)?Vega\s+(\d+)\b", base, re.IGNORECASE)
+    if m:
+        if int(m[1]) >= min_spec("amd_vega_min"):
+            return True, ""
+        return False, f"Below minimum AMD GPU ({m_str}; min RX Vega {min_spec('amd_vega_min')})"
+    if re.match(r"^Radeon\s+VII\b", base, re.IGNORECASE):
+        return True, ""
+    rank = _amd_gpu_rank(base)
+    if rank:
+        floors = min_spec("amd_gpu_floors")
+        series = rank[0] // 1000
+        floor = floors.get(series)
+        if floor is None and series > max(floors):
+            floor = floors[max(floors)]  # a newer series: compare the tier digits with the newest floor
+            ok = (rank[0] % 1000, rank[1]) >= (_amd_gpu_rank(floor)[0] % 1000, _amd_gpu_rank(floor)[1])
+        else:
+            ok = floor is not None and rank >= _amd_gpu_rank(floor)
+        if ok:
+            return True, ""
+        return False, f"Below minimum AMD GPU ({m_str}; min {floor or ', '.join(floors.values())})"
+    if re.match(r"^(?:RX\s+\d{3}|R[579]\s+\d{3}X?|HD\s+\d{4})\b", base, re.IGNORECASE):
+        return False, f"Below minimum AMD GPU ({m_str}; min {', '.join(min_spec('amd_gpu_floors').values())})"
     m = re.match(r"^Arc\s+([A-Z])(\d{3})\b", base, re.IGNORECASE)
     if m:
-        series = m[1].upper()
-        num = int(m[2])
-        if series > "B" or (series == "B" and num >= 570) or (series == "A" and num >= 580):
+        floors = min_spec("intel_gpu_floors")
+        series, num = m[1].upper(), int(m[2])
+        if series in floors:
+            ok = num >= floors[series]
+        else:
+            ok = series > max(floors)
+        if ok:
             return True, ""
         return False, f"Below minimum Intel GPU ({m_str})"
     return True, ""
 
 
 def mobo_meets_min_spec(model):
-    """Return (meets_minimum, reason) for a motherboard under 2026 PC flipping minimums."""
+    """Return (meets_minimum, reason) for a motherboard under config.GAMING_MIN_SPEC."""
     m_str = (model or "").strip()
     if not m_str:
         return True, ""
     if board_generation(m_str) == "DDR3":
         return False, f"Legacy DDR3 motherboard ({m_str})"
-    if _LEGACY_MOBO_RE.search(m_str):
-        return False, f"Legacy or HEDT motherboard ({m_str})"
+    chipsets = "|".join(re.escape(c) for c in min_spec("obsolete_board_chipsets"))
+    if chipsets and re.search(r"(?<![A-Z0-9])(?:" + chipsets + r")[A-Z0-9-]*\b", m_str, re.IGNORECASE):
+        return False, f"Obsolete or HEDT chipset ({m_str})"
     return True, ""
 
 
 def ram_meets_min_spec(model):
-    """Return (meets_minimum, reason) for RAM under 2026 PC flipping minimums."""
+    """Return (meets_minimum, reason) for RAM under config.GAMING_MIN_SPEC."""
     m_str = (model or "").strip()
-    if re.match(r"^DDR[23]\b", m_str, re.IGNORECASE):
+    m = re.match(r"^DDR(\d)\b", m_str, re.IGNORECASE)
+    if m and int(m[1]) < min_spec("ram_min_ddr"):
         return False, f"Legacy RAM ({m_str})"
+    if re.search(r"\b(?:Laptop|SODIMM|Server)\b", m_str, re.IGNORECASE):
+        return False, f"Not desktop gaming memory ({m_str})"
+    size = re.search(r"\b(\d+)GB\b", m_str)
+    if size and int(size[1]) < min_spec("ram_min_total_gb"):
+        return False, f"Too little memory for a gaming build ({m_str}; min {min_spec('ram_min_total_gb')}GB)"
     return True, ""
 
 
+# Variants that never belong in a gaming desktop, whatever the model name says.
+UNSUPPORTED_VARIANTS = [
+    ("engineering sample", re.compile(r"\bengineering\s+samples?\b|\bconfidential\b|\b(?:ES|QS)\b(?!\s*-)", re.IGNORECASE)),
+    ("mining card", re.compile(r"\bcmp\s*\d{2,3}\s*hx\b|\bmining\s+(?:edition|card|version|only)\b|"
+                               r"\bno\s+(?:video|display)\s+(?:outputs?|ports?)\b|\bheadless\b", re.IGNORECASE)),
+    ("laptop or MXM graphics", re.compile(r"\b(?:laptop|mobile|notebook)\s+(?:gpu|graphics|version)\b|\bmax-?q\b|"
+                                          r"\bmxm\b", re.IGNORECASE)),
+    ("Mac edition", re.compile(r"\bmac\s*(?:pro\s+)?(?:edition|version|flashed)\b|\bfor\s+(?:apple\s+)?mac\s*pro\b",
+                               re.IGNORECASE)),
+    ("server memory", re.compile(r"\b(?:l?rdimm|registered|reg\s+ecc|ecc\s+reg)\b", re.IGNORECASE)),
+]
+
+
+def unsupported_variant(listing, parts):
+    """A reason string when the title or item specifics name a variant gaming builds can't use, else ""."""
+    kinds = {p.get("part") for p in parts or []}
+    lines = [listing.get("title") or "", *(listing.get("specifics") or [])]
+    for label, pattern in UNSUPPORTED_VARIANTS:
+        if label == "laptop or MXM graphics" and "gpu" not in kinds:
+            continue
+        if label == "server memory" and "ram" not in kinds:
+            continue
+        for line in lines:
+            m = pattern.search(line)
+            if m:
+                return f"Unsupported variant: {label} ('{m[0]}')"
+    return ""
+
+
 def meets_min_flip_spec(listing, parts):
-    """Return (True, '') if all identified parts meet the 2026 PC flipping minimums, else (False, reason)."""
+    """Return (True, '') if every identified part meets config.GAMING_MIN_SPEC, else (False, reason)."""
+    variant = unsupported_variant(listing, parts)
+    if variant:
+        return False, variant
     for p in parts or []:
         kind = p.get("part")
         model = p.get("model") or ""
@@ -1019,7 +1074,7 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
         "parts_value": parts_value,
         "tax": tax,
         "profit": profit,
-        "is_deal": profit >= config.MIN_PROFIT,
+        "spread_is_deal": profit >= config.MIN_PROFIT,  # legacy dollar spread, for the manual and specialist tools
         "confidence": "low" if low else "high",
         "flip_ready": flip_ready,
         "flip_note": flip_note,
@@ -1033,7 +1088,8 @@ def with_totals(listing, search, parts, missing, extras, flags, risky=False):
     result["local_profit"] = lf["local_profit"]
     result["local_roi_pct"] = lf["local_roi_pct"]
     result["is_local_deal"] = lf["is_local_deal"]
-    return result
+    import deal_decision
+    return deal_decision.apply(result, search)
 
 
 def ddr3_combo(listing):
@@ -1049,6 +1105,118 @@ def ddr3_combo(listing):
         if cpu and cpu_generation(cpu) == "DDR3":
             return True
     return False
+
+
+# --- Running a search: query groups, paging and coverage ---
+
+def query_groups(search, max_chars=None):
+    """
+    The q strings to send for one search. A "families" list is packed into OR groups like
+    "(rtx,arc,rx 7600)" of at most max_chars characters (config.SEARCH_QUERY_MAX_CHARS), so a long list
+    is split instead of cut off. A search with "q" sends it as is. A search with neither sends no q.
+    """
+    max_chars = max_chars or config.SEARCH_QUERY_MAX_CHARS
+    families = [str(f).strip() for f in search.get("families") or [] if str(f).strip()]
+    if not families:
+        return [search["q"]] if search.get("q") else [None]
+    groups, current = [], []
+    for term in dict.fromkeys(families):
+        candidate = current + [term]
+        if current and len("(" + ",".join(candidate) + ")") > max_chars:
+            groups.append(current)
+            candidate = [term]
+        current = candidate
+    if current:
+        groups.append(current)
+    return ["(" + ",".join(g) + ")" if len(g) > 1 else g[0] for g in groups]
+
+
+COVERAGE_STATES = ("complete", "partial", "failed")
+
+
+def run_search(search, report, search_listings, budget=None):
+    """
+    Run every query group of one search, paging each through the search's window, and merge the
+    results by item number. Fills report with totals for the whole search and one entry per query
+    under report["queries"]. budget: {"pages": n} shared by the whole scan; when it runs out, the
+    remaining groups are skipped and the search reports partial coverage.
+    Returns (listings, errors). listings is None when no group returned anything and one failed.
+    """
+    groups = query_groups(search)
+    max_pages = search.get("max_pages", config.SCAN_MAX_PAGES_PER_QUERY if search.get("paginate") else None)
+    report.update(category_id=search.get("category_id"), age_hours=search.get("age_hours"),
+                  families=list(search.get("families") or []), query_count=len(groups), queries=[],
+                  pages=0, fetched=0, total=0, invalid_listings=0, date_unknown=0, warnings=[],
+                  stop_reason="", coverage_notes=[], complete=False, coverage="failed")
+    merged, seen, errors, failed = [], set(), [], 0
+    for q in groups:
+        if budget is not None and budget["pages"] <= 0:
+            report["queries"].append({"q": q, "skipped": True, "complete": False, "stop_reason": "scan_page_budget"})
+            report["coverage_notes"].append(f"Skipped {q or 'the search'}: the scan's page budget "
+                                            f"({config.SCAN_PAGE_BUDGET}) ran out.")
+            continue
+        sub = {}
+        kwargs = {"age_hours": search.get("age_hours"), "paginate": search.get("paginate", False), "report": sub}
+        for opt in ("min_price", "max_price", "limit"):
+            if search.get(opt) is not None:
+                kwargs[opt] = search[opt]
+        if q:
+            kwargs["q"] = q
+        if search.get("paginate"):
+            limits = [p for p in (max_pages, budget["pages"] if budget is not None else None) if p is not None]
+            kwargs["max_pages"] = min(limits) if limits else None
+            kwargs["budget_reserve"] = config.SCAN_BUDGET_RESERVE
+        try:
+            found = search_listings(search["category_id"], **kwargs)
+        except Exception as e:
+            failed += 1
+            report["queries"].append({"q": q, "error": str(e), "complete": False, "stop_reason": "api_error"})
+            label = f" ({q})" if len(groups) > 1 else ""
+            errors.append(f"{search['name']} search failed{label}: {e}")
+            continue
+        if budget is not None:
+            budget["pages"] -= sub.get("pages", 1) or 1
+        report["queries"].append({k: sub.get(k) for k in ("q", "pages", "fetched", "total", "complete",
+                                                          "stop_reason", "coverage_note")} | {"q": q})
+        for key in ("pages", "fetched", "total", "invalid_listings", "date_unknown"):
+            report[key] += sub.get(key) or 0
+        for key in ("since", "through"):
+            if sub.get(key):
+                report[key] = sub[key]
+        for warning in sub.get("warnings") or []:
+            if warning not in report["warnings"]:
+                report["warnings"].append(warning)
+        if sub.get("coverage_note"):
+            report["coverage_notes"].append(f"{q}: {sub['coverage_note']}" if q else sub["coverage_note"])
+        for listing in found or []:
+            key = listing.get("item_id")
+            if key and key in seen:
+                continue  # the same listing matched two family groups
+            if key:
+                seen.add(key)
+            merged.append(listing)
+    queries = report["queries"]
+    report["complete"] = bool(queries) and all(qr.get("complete") for qr in queries)
+    report["stop_reason"] = next((qr.get("stop_reason") for qr in queries if qr.get("stop_reason")), "")
+    ran = [qr for qr in queries if not qr.get("skipped") and not qr.get("error")]
+    report["coverage"] = "complete" if report["complete"] else "partial" if ran else "failed"
+    report["listings"] = len(merged)
+    if failed and not ran:
+        return None, errors
+    return merged, errors
+
+
+def count_models(report, results):
+    """Per search: how many listings named each model, and how many were below the gaming minimums."""
+    models = {}
+    below = 0
+    for item in results:
+        for p in item.get("parts") or []:
+            models[p["model"]] = models.get(p["model"], 0) + 1
+        below += item.get("meets_min_spec") is False
+    report["models_identified"] = len(models)
+    report["listings_by_model"] = dict(sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[:50])
+    report["below_min_spec"] = below
 
 
 def scan_all(reports=None, previous_listings=None, searches=None):
@@ -1068,22 +1236,15 @@ def scan_all(reports=None, previous_listings=None, searches=None):
     scored, errors = [], []
     reports = reports if reports is not None else []
     active_searches = config.SEARCHES if searches is None else searches
+    budget = {"pages": config.SCAN_PAGE_BUDGET}
     for search in active_searches:
         report = {"name": search["name"], "excluded_ddr3": 0, "details_failed": 0, "reused": 0}
         reports.append(report)
-        try:
-            kwargs = {
-                "age_hours": search.get("age_hours"),
-                "paginate": search.get("paginate", False),
-                "report": report,
-            }
-            for opt in ("q", "min_price", "max_price", "limit"):
-                if search.get(opt) is not None:
-                    kwargs[opt] = search[opt]
-            listings = search_listings(search["category_id"], **kwargs)
-        except Exception as e:
-            errors.append(f"{search['name']} search failed: {e}")
+        listings, search_errors = run_search(search, report, search_listings, budget)
+        errors.extend(search_errors)
+        if listings is None:
             continue
+        start = len(scored)  # this search's results, reused and fresh, for its coverage counts
         def exclude_old_combo(listing):
             is_combo = bool(search.get("combo")) or "combo" in str(search.get("name") or "").lower()
             combo = is_combo or BUNDLE.search(listing["title"])
@@ -1130,6 +1291,7 @@ def scan_all(reports=None, previous_listings=None, searches=None):
                 result["flags"].append("Item details unavailable. Parts and memory type checked from title only.")
                 result["confidence"] = "low"
             scored.append(result)
+        count_models(report, scored[start:])
     save_details_cache()
     scored.sort(key=lambda d: d["profit"], reverse=True)
     # Stage 2: strict active BIN verification for candidate deals and unseen modern parts
@@ -1183,7 +1345,7 @@ def scan_all(reports=None, previous_listings=None, searches=None):
                         item["parts_value"] = parts_value
                         item["profit"] = round(parts_value - total_cost, 2)
                         item["margin"] = round(item["profit"] / parts_value * 100) if parts_value > 0 else 0
-                        item["is_deal"] = item["profit"] >= config.MIN_PROFIT
+                        item["spread_is_deal"] = item["profit"] >= config.MIN_PROFIT
                         has_risk_flag = any(
                             "unknown" in f.lower() or "damaged" in f.lower() or "not working" in f.lower()
                             or "untested" in f.lower() or "lot of" in f.lower() or "unavailable" in f.lower()
@@ -1219,7 +1381,40 @@ def scan_all(reports=None, previous_listings=None, searches=None):
             existing = deduped[seen_ids[iid]]
             if len(item.get("parts") or []) > len(existing.get("parts") or []):
                 deduped[seen_ids[iid]] = item
+    qualify_deals(deduped, {s["name"]: s for s in active_searches}, get_details)
     return deduped, errors
+
+
+def qualify_deals(listings, searches_by_name, get_details, now=None):
+    """
+    The final deal decision, after repricing and deduplication. Candidates blocked only by unread
+    condition evidence get their description fetched (bounded by config.DEAL_DETAIL_FETCH_LIMIT and the
+    daily API budget), are re-scored with it, and are decided again. Every listing ends with a fresh
+    deal_decision and is_deal.
+    """
+    import deal_decision
+    from ebay_api import budget_exhausted
+    fetched = 0
+    for i, item in enumerate(listings):
+        search = searches_by_name.get(item.get("search")) or {"name": item.get("search") or "", "parts": [], "required": []}
+        decision = deal_decision.decide(item, search, now=now)
+        if (deal_decision.needs_details(decision) and item.get("item_id")
+                and fetched < config.DEAL_DETAIL_FETCH_LIMIT
+                and not budget_exhausted(reserve=config.DEAL_DETAIL_BUDGET_RESERVE)):
+            fetched += 1
+            details = get_details(item["item_id"]) or {}
+            if details.get("specifics") or details.get("description") or details.get("condition_description"):
+                raw = {k: v for k, v in item.items() if k not in SCORED_KEYS}
+                item = score_listing({**raw, **details}, search)
+                listings[i] = item
+        deal_decision.apply(item, search, now=now)
+    return listings
+
+
+# Keys with_totals() computes. Removed before a listing is scored again with its details.
+SCORED_KEYS = {"search", "parts", "missing", "extras", "parts_value", "tax", "profit", "spread_is_deal", "is_deal",
+               "confidence", "flip_ready", "flip_note", "meets_min_spec", "min_spec_note", "flags", "local_flip",
+               "local_profit", "local_roi_pct", "is_local_deal", "deal_decision", "margin"}
 
 
 def scan_fast_lane(reports=None, previous_listings=None):
@@ -1249,6 +1444,6 @@ if __name__ == "__main__":
     for e in errs:
         print("ERROR:", e)
     deals = [d for d in results if d["is_deal"]]
-    print(f"{len(results)} listings scanned, {len(deals)} with ${config.MIN_PROFIT:.0f}+ profit\n")
+    print(f"{len(results)} listings scanned, {len(deals)} qualify at {config.DEAL_MIN_DISCOUNT_PCT}%+ below market\n")
     for d in deals:
         print_deal(d)

@@ -5,6 +5,7 @@
   <meta name="description" content="Evaluate used PC listings, plan an offer, and verify the hardware before you buy.">
 {% include "_head.html" %}
   <link rel="stylesheet" href="/static/desk.css">
+  <link rel="stylesheet" href="/static/aluminum-desk.css">
 </head>
 <body class="desk-body">
   <a class="desk-skip" href="#desk-main">Skip to deal</a>
@@ -13,7 +14,7 @@
   <div class="desk-shell">
     <aside class="desk-rail" aria-label="Saved deals">
       <div class="rail-head">
-        <h2>Your deals</h2>
+        <h1 class="page-title">Deal desk</h1>
         <button type="button" id="new-deal" class="btn btn-sm">Add deal</button>
       </div>
       <label class="field">Find a saved deal
@@ -27,17 +28,11 @@
       <p class="rail-note">Saved in this browser only. Your private ceiling and seller notes stay here.</p>
     </aside>
     <main id="desk-main" class="desk-main">
-      <div class="page-head desk-intro">
-        <div>
-          <h1 class="page-title">Deal desk</h1>
-          <p class="page-sub">Know what is included, what to ask, and what you can pay.</p>
-        </div>
-      </div>
       <p id="desk-status" role="status" aria-live="polite"></p>
       <section class="desk-panel intake" aria-labelledby="intake-title">
         <div class="section-head"><h2 id="intake-title">Listing intake</h2><span>Load an eBay listing or paste any marketplace listing</span></div>
         <form id="ebay-form" class="ebay-intake">
-          <label class="field">eBay link or item number<input id="ebay-link" type="text" placeholder="Load with the existing eBay integration"></label>
+          <label class="field">eBay link or item number<input id="ebay-link" type="text" placeholder="Paste a link or item number"></label>
           <button type="submit">Load eBay listing</button>
         </form>
         <form id="intake-form">

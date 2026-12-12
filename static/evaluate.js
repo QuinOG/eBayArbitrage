@@ -5,8 +5,7 @@
 document.addEventListener("DOMContentLoaded", function () {
   const { esc, safeUrl, money, spread, stamp, icon, empty, imageUrl } = window.Parts;
   const evalEmpty = document.getElementById("eval-empty");
-  const EMPTY_HTML = empty("pc", "Nothing evaluated yet",
-    "Paste an eBay link above, or enter a listing by hand. The verdict, the most you should pay and the cost breakdown appear here.");
+  const EMPTY_HTML = '<div class="eval-start"><div><h2>What is it worth?</h2><p>Check the parts, estimate the total cost and set an offer limit before contacting the seller.</p></div><i class="gpu-art" aria-hidden="true"></i></div>';
   evalEmpty.innerHTML = EMPTY_HTML;
   let current = null;
 
@@ -243,6 +242,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ${flags}
       </div>
       <aside class="eval-side" aria-label="Verdict">
+        ${"deal_decision" in d && window.DealView ? window.DealView.decisionCard(d.deal_decision) : ""}
         <div class="verdict-card">
           <div id="stamp"></div>
           <dl class="verdict-figures">

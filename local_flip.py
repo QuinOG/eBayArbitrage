@@ -8,8 +8,10 @@ Offer, Max Auction Bid, and Headroom) to hit the user's target net profit,
 and calibrates local sale baselines from actual sold builds in data/builds.json.
 """
 
+import math
 import re
 import statistics
+import time
 
 import compat
 import config
@@ -510,9 +512,13 @@ def estimate_local_flip(listing, parts, extras=None, target_profit=None, sold_bu
         and headroom >= 0.0
     )
 
+    expenses = estimate_build_expenses(est_local_sale)
     return {
         "applicable": True,
         "est_local_sale": est_local_sale,
+        # Additive realistic-economics fields; local_profit keeps its old meaning.
+        "expenses": expenses,
+        "net_local_profit": round(local_profit - expenses["total"], 2),
         "completion_cost": completion_cost,
         "total_build_cost": total_build_cost,
         "local_profit": local_profit,
@@ -531,3 +537,199 @@ def estimate_local_flip(listing, parts, extras=None, target_profit=None, sold_bu
         "compat_conflict": compat_conflict,
         "is_local_deal": is_local_deal,
     }
+
+
+# ------------------------------------------------------------------
+# Realistic local economics
+# ------------------------------------------------------------------
+# Costs of turning parts into a sold PC beyond the parts themselves. Labor is
+# tracked in hours. labor_rate defaults to 0 so hours are reported (profit per
+# labor hour) without inventing a wage; set it to cost labor explicitly.
+DEFAULT_BUILD_EXPENSES = {
+    "labor_hours": 3.0,
+    "labor_rate": 0.0,
+    "travel": 10.0,          # pickups, meetups
+    "consumables": 6.0,      # thermal paste, cable ties, cleaning
+    "selling_fee_pct": 0.0,  # Facebook Marketplace / OfferUp local pickup
+    "returns_pct": 2.0,      # allowance for refunds and warranty fixes
+}
+
+MIN_LOCAL_SALE_COMPS = 3
+LOCAL_SALE_MAX_AGE_DAYS = 180
+DEFAULT_DAYS_TO_SELL = 14.0
+
+
+def _cents(x):
+    return int(round(float(x) * 100))
+
+
+def estimate_build_expenses(sale_price, overrides=None):
+    """
+    Expenses for one build sold at sale_price.
+    Returns {labor_hours, labor_rate, labor, travel, consumables, selling_fees,
+             returns_allowance, total} in dollars (computed in cents).
+    """
+    cfg = dict(DEFAULT_BUILD_EXPENSES)
+    for k, v in (overrides or {}).items():
+        if k in cfg and v is not None:
+            v = float(v)
+            if not math.isfinite(v) or v < 0:
+                raise ValueError(f"Expense '{k}' must be a finite number of 0 or more.")
+            cfg[k] = v
+    sale_c = max(0, _cents(sale_price or 0))
+    labor_c = _cents(cfg["labor_hours"] * cfg["labor_rate"])
+    travel_c = _cents(cfg["travel"])
+    consum_c = _cents(cfg["consumables"])
+    fees_c = int(math.ceil(sale_c * cfg["selling_fee_pct"] / 100.0))
+    returns_c = int(math.ceil(sale_c * cfg["returns_pct"] / 100.0))
+    total_c = labor_c + travel_c + consum_c + fees_c + returns_c
+    return {
+        "labor_hours": cfg["labor_hours"],
+        "labor_rate": cfg["labor_rate"],
+        "labor": labor_c / 100,
+        "travel": travel_c / 100,
+        "consumables": consum_c / 100,
+        "selling_fees": fees_c / 100,
+        "returns_allowance": returns_c / 100,
+        "total": total_c / 100,
+    }
+
+
+def _sale_comp(b, target_gpu, tier, region, condition, cutoff):
+    if b.get("status") != "sold":
+        return None
+    sale = float(b.get("sale_price") or 0.0)
+    if sale <= 0:
+        return None
+    sold_at = b.get("sold_at")
+    if sold_at is None or float(sold_at) < cutoff:
+        return None
+    gpu = (b.get("gpu_model") or "").upper()
+    if not gpu:
+        gpu = (compat.parse_gpu_specs(f"{b.get('name') or ''} {b.get('parts_summary') or ''}").get("gpu_model") or "").upper()
+    if region and (b.get("region") or "").strip().lower() != region.strip().lower():
+        return None
+    if condition and (b.get("condition") or "").strip().lower() not in ("", condition.strip().lower()):
+        return None
+    if gpu == target_gpu:
+        match = "model"
+    elif tier and gpu and (compat.parse_gpu_specs(gpu).get("gpu_tier") == tier):
+        match = "tier"
+    else:
+        return None
+    return {"id": b.get("id"), "sale_price": sale, "sold_at": float(sold_at), "match": match,
+            "days_to_sell": b.get("days_to_sell"), "gpu_model": gpu}
+
+
+def estimate_local_sale_range(target_gpu, platform="", region="", condition="", sold_builds=None,
+                              operator_estimate=None, now=None, max_age_days=LOCAL_SALE_MAX_AGE_DAYS,
+                              min_comps=MIN_LOCAL_SALE_COMPS):
+    """
+    Conservative local sale range for a complete rig, from closed local sales.
+
+    Order of evidence:
+      1. >= min_comps sold builds (data/builds.json) with the same GPU model,
+         sold within max_age_days, matching region/condition when given.
+         Falls back to same GPU tier when the exact model is short.
+         conservative = lower quartile.
+      2. operator_estimate, labeled "operator_estimate" (conservative = estimate).
+      3. Static table, labeled "static_table" with reliable=False. eBay part
+         totals are never used as a sale price.
+
+    Returns {"source", "reliable", "label", "low", "median", "high",
+             "conservative", "sample_count", "newest_sale_age_days",
+             "days_to_sell", "comp_ids"}.
+    """
+    target = (target_gpu or "").upper()
+    now_ts = float(now if now is not None else time.time())
+    cutoff = now_ts - max_age_days * 86400.0
+    builds = sold_builds
+    if builds is None:
+        try:
+            import inventory
+            builds = inventory.load_builds()
+        except Exception:
+            builds = []
+    tier = compat.parse_gpu_specs(target).get("gpu_tier") if target else ""
+    comps = [c for c in (_sale_comp(b, target, tier, region, condition, cutoff) for b in builds or []) if c]
+    exact = [c for c in comps if c["match"] == "model"]
+    use = exact if len(exact) >= min_comps else comps
+    plat_adj = PLATFORM_SALE_ADJ.get(platform or "", 0.0)
+    dts = [float(c["days_to_sell"]) for c in use if c.get("days_to_sell") is not None]
+    days_to_sell = round(statistics.median(dts), 1) if dts else DEFAULT_DAYS_TO_SELL
+
+    if target and len(use) >= min_comps:
+        prices = sorted(c["sale_price"] for c in use)
+        q1 = statistics.quantiles(prices, n=4, method="inclusive")[0]
+        newest = max(c["sold_at"] for c in use)
+        return {
+            "source": "local_sales",
+            "reliable": True,
+            "label": f"{len(use)} local sales" + (" (same GPU tier)" if use is not exact else ""),
+            "low": prices[0],
+            "median": round(statistics.median(prices), 2),
+            "high": prices[-1],
+            "conservative": round(q1, 2),
+            "sample_count": len(use),
+            "newest_sale_age_days": round((now_ts - newest) / 86400.0, 1),
+            "days_to_sell": days_to_sell,
+            "comp_ids": [c["id"] for c in use],
+        }
+    if operator_estimate is not None and float(operator_estimate) > 0:
+        est = round(float(operator_estimate), 2)
+        return {
+            "source": "operator_estimate",
+            "reliable": False,
+            "label": "Operator estimate",
+            "low": est, "median": est, "high": est, "conservative": est,
+            "sample_count": len(use), "newest_sale_age_days": None,
+            "days_to_sell": days_to_sell, "comp_ids": [],
+        }
+    base = LOCAL_GPU_SALE_BASE.get(target, 550.0) + plat_adj
+    return {
+        "source": "static_table",
+        "reliable": False,
+        "label": "Static estimate, no local sales recorded",
+        "low": round(base * 0.85, 2),
+        "median": round(base, 2),
+        "high": round(base * 1.05, 2),
+        "conservative": round(base * 0.90, 2),
+        "sample_count": len(use),
+        "newest_sale_age_days": None,
+        "days_to_sell": days_to_sell,
+        "comp_ids": [],
+    }
+
+
+def market_limit_cents(market_cents, min_discount_pct=10):
+    """Largest delivered cost (cents) passing 100*delivered <= (100-pct)*market. None without a market."""
+    if not market_cents or market_cents <= 0:
+        return None
+    return int((100 - int(min_discount_pct)) * int(market_cents) // 100)
+
+
+def part_price_ceiling(sale_cents, other_costs_cents, expenses_cents, target_profit_cents,
+                       market_cents=None, min_discount_pct=10):
+    """
+    Maximum delivered price for the one missing part of a build, in cents.
+
+    build_limit  = sale - other parts - expenses - target profit
+    market_limit = the market rule (see market_limit_cents), when a market is known
+    max_delivered = the lower of the two. binding names which one sets it.
+    """
+    build_limit = int(sale_cents) - int(other_costs_cents) - int(expenses_cents) - int(target_profit_cents)
+    m_limit = market_limit_cents(market_cents, min_discount_pct)
+    if m_limit is not None and m_limit < build_limit:
+        max_c, binding = m_limit, "market"
+    elif m_limit is not None and m_limit == build_limit:
+        max_c, binding = build_limit, "both"
+    else:
+        max_c, binding = build_limit, "build"
+    return {"build_limit_cents": build_limit, "market_limit_cents": m_limit,
+            "max_delivered_cents": max(0, max_c), "binding": binding}
+
+
+def build_profit(sale, part_costs, expenses_total):
+    """Profit of one build in dollars, computed in cents."""
+    total_c = sum(_cents(c) for c in part_costs) + _cents(expenses_total)
+    return (_cents(sale) - total_c) / 100

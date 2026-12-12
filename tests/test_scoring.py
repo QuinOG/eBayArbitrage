@@ -41,6 +41,7 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(result["price"] + result["shipping"] + result["tax"], 55.0)
         self.assertEqual(result["parts_value"], 60.0)
         self.assertEqual(result["profit"], 5.0)
+        self.assertIs(result["spread_is_deal"], False)
         self.assertIs(result["is_deal"], False)
         self.assertEqual(result["confidence"], "high")
 
@@ -52,7 +53,10 @@ class ScoringTest(unittest.TestCase):
     def test_deal_threshold(self):
         result = self.score("CPU", "Intel Core i7-8700 3.20GHz 6-Core LGA1151 Desktop Processor", 20, 0)
         self.assertEqual(result["profit"], 38.0)
-        self.assertIs(result["is_deal"], True)
+        self.assertIs(result["spread_is_deal"], True)
+        # A dollar spread alone never qualifies: no dated comps, no seller working claim.
+        self.assertIs(result["is_deal"], False)
+        self.assertIn("no_market_data", result["deal_decision"]["reasons"])
 
     def test_lot_multiplier(self):
         result = self.score("CPU", "Lot of 5 Intel Core i5-8500 3.0GHz SR3XE LGA1151 CPU", 40, 0)

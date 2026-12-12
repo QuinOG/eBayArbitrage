@@ -22,7 +22,7 @@ class RemotePreviewTest(unittest.TestCase):
         return {"Authorization": "Basic " + encoded}
 
     def test_every_route_is_protected_before_app_runs(self):
-        for path in ["/", "/scanner", "/static/desk.js", "/api/deals", "/api/desk/analyze"]:
+        for path in ["/", "/scanner", "/scanner/advanced", "/static/desk.js", "/api/deals", "/api/desk/analyze"]:
             response = self.client.get(path)
             self.assertEqual(response.status_code, 401)
             self.assertIn("Basic", response.headers["WWW-Authenticate"])

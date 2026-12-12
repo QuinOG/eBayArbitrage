@@ -107,7 +107,7 @@ document.addEventListener("DOMContentLoaded", function () {
       <button type="button" data-load="${esc(d.id)}" aria-current="${d.id === currentId}">${esc(d.fields["listing-title"])}
       <small>${d.isDemo ? "Demo · " : ""}${d.fields.intent === "flip" ? "Flip" : "Upgrade"} · ${esc(new Date(d.updated).toLocaleDateString())}</small></button>
       <button type="button" class="saved-delete" data-delete="${esc(d.id)}">Remove saved deal</button></div>`).join("") :
-      `<p class="saved-empty">${saved.length ? "No saved deals match." : "Your next deal starts with a listing. Save it to keep the evidence and your numbers together."}</p>`;
+      `<p class="saved-empty">${saved.length ? "No saved deals match." : "Saved deals will appear here in this browser."}</p>`;
   }
   function restore(d) {
     requestId++;

@@ -3,44 +3,32 @@
 // Fixture prices: CPU 300, board 200, RAM 100, GPU 1500. Tax 7.5% on price + shipping.
 //   cost = 1000 + 7.04 + round(0.075 * 1007.04, 2) = 1007.04 + 75.53 = 1082.57
 //   parts without the GPU = 600, profit = 600 - 1082.57 = -482.57
-const { test, expect, partFact } = require("./fixtures");
+const { test, expect } = require("./fixtures");
 const combo = require("../fixtures/history_combo.json");
 
-test("scanner prices the screenshot combo without the history GPU and hands it to the desk", async ({ page, request }) => {
-  await page.goto("/scanner");
-  // Default filters are on: high-confidence losses of -$10 or worse are hidden until toggled off.
-  await expect(page.locator("#min_spec_only")).toBeChecked();
-  await expect(page.locator("#hide_hc_loss")).toBeChecked();
-  const card = page.locator("article.receipt").filter({ hasText: "5800X3D" });
-  await expect(card).toHaveCount(0);
-  // The loss filters live in the Filters menu.
+test("scanner keeps the screenshot combo out of the deal feed and reports why", async ({ page }) => {
+  const pageErrors = [];
+  page.on("pageerror", e => pageErrors.push(e.message));
+  await page.goto("/scanner/advanced");
+  // Whole PCs and CPU, board and RAM combos never qualify as deals. They stay in the specialist tools.
+  await expect(page.locator("#coverage")).toContainText("search complete");
+  await expect(page.locator("#deals-container article.receipt").filter({ hasText: "5800X3D" })).toHaveCount(0);
+  // An empty feed explains itself instead of showing a bare zero.
+  await expect(page.locator("#deals-container [data-feed-state]")).toBeVisible();
+  await expect(page.locator("#kpi-deals")).toHaveText("0");
+  // The rejection is counted in the scan details, not shown as a deal.
+  await page.locator("#scan-details-toggle").click();
+  await expect(page.locator("#decision-diagnostics")).toContainText("Rejected");
+  // The old profit-target filters are gone.
+  await expect(page.locator("#min_profit")).toHaveCount(0);
+  await expect(page.locator("#hide_hc_loss")).toHaveCount(0);
+  // Filters, presets and the table view run without script errors.
   await page.locator("#filters-toggle").click();
-  await page.locator("#hide_hc_loss").uncheck();
+  await page.getByRole("button", { name: "Needed now" }).click();
+  await expect(page.locator("#shelf_only")).toBeChecked();
   await page.keyboard.press("Escape");
-  await expect(card).toHaveCount(1);
-
-  const partNames = await card.locator(".lines .l-name").allInnerTexts();
-  expect(partNames.join("\n")).not.toMatch(/3090/);
-  await expect(card.locator(".lines li").filter({ hasText: "Parts value" })).toContainText("$600.00");
-  await expect(card.locator(".lines li").filter({ hasText: "Profit" })).toContainText("-$482.57");
-  // "No bent pins on the CPU, no broken or damaged ports" and "no physical damage" deny damage.
-  await expect(card.locator(".flags li").filter({ hasText: /bent pin|damage|broken/i })).toHaveCount(0);
-
-  await card.getByRole("button", { name: "Review deal" }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator("#workspace")).toBeVisible();
-  await expect(page.locator("#deal-title")).toHaveText(combo.title);
-  await expect(page.locator("#price")).toHaveValue("1000");
-  await expect(page.locator("#shipping")).toHaveValue("7.04");
-  await expect(partFact(page, "Motherboard").locator("strong")).toHaveText("ASUS X570-E GAMING");
-  await expect(partFact(page, "GPU").locator("strong")).toHaveText("Unknown");
-  // The import is consumed once; a reload must not re-import it.
-  await page.reload();
-  await expect(page.locator("#workspace")).toBeHidden();
-
-  const { calls, fake_base } = await (await request.get("/__e2e/ebay-calls")).json();
-  expect(fake_base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-  expect(calls.some(([, path, query]) => path.endsWith("/get_item_by_legacy_id") && query.includes(combo.item_id))).toBe(true);
+  await page.locator('.view-toggle [data-view="table"]').click();
+  expect(pageErrors).toEqual([]);
 });
 
 test("evaluator scores the pasted screenshot combo as a loss without the history GPU", async ({ page }) => {

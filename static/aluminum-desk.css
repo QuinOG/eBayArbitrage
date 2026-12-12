@@ -1,0 +1,309 @@
+/* Aluminum: Deal desk content.
+   Loads after desk.css and aluminum.css. Covers desk content only. The sidebar,
+   navigation, base buttons, inputs, tables and tabs come from aluminum.css.
+   Layout: one open column. Saved deals become a compact switcher above the page,
+   and the private decision becomes a full-width band between the deal header and the tabs. */
+
+.desk-body {
+  --desk-v: #E4461A;            /* vermilion: actions, active states */
+  --desk-v-hover: #C93A12;
+  --desk-v-text: #FFFFFF;
+  --desk-v-soft: rgba(228, 70, 26, 0.08);
+  --desk-v-ring: rgba(228, 70, 26, 0.22);
+  --desk-ink: var(--text);
+  --desk-rule: var(--line);
+  --desk-measure: 1180px;
+}
+
+:root:not([data-theme="light"]) .desk-body {
+  --desk-v: #FF6B3D;
+  --desk-v-hover: #FF8560;
+  --desk-v-text: #170600;
+  --desk-v-soft: rgba(255, 107, 61, 0.12);
+  --desk-v-ring: rgba(255, 107, 61, 0.30);
+}
+
+/* ---------- Shell: one column, contained to the content width ---------- */
+.desk-body .desk-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(var(--desk-measure) + 2 * clamp(20px, 3.4vw, 56px));
+  margin: 0 auto;
+  padding: 0 clamp(20px, 3.4vw, 56px);
+  min-width: 0;
+}
+.desk-body .desk-main { padding: 0 0 96px; min-width: 0; }
+.desk-body .desk-rail:has(.saved-empty) .rail-note { display:none; }
+.desk-body .ebay-intake .field { margin-bottom:0; }
+
+/* ---------- Saved deals: compact switcher, not a second rail ---------- */
+.desk-body .desk-rail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 260px) minmax(0, 170px) auto;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 22px 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--desk-rule);
+  min-width: 0;
+}
+.desk-body .desk-rail .rail-head { display: contents; }
+.desk-body .desk-rail .rail-head h1 {
+  grid-row: 1; grid-column: 1;
+  white-space: nowrap;
+}
+.desk-body .desk-rail #new-deal { grid-row: 1; grid-column: 5; }
+/* Labels stay as accessible names; the placeholder and the select value carry the meaning. */
+.desk-body .desk-rail .field { margin: 0; gap: 0; font-size: 0; }
+.desk-body .desk-rail .field:has(#saved-search) { grid-row: 1; grid-column: 3; }
+.desk-body .desk-rail .field:has(#saved-filter) { grid-row: 1; grid-column: 4; }
+.desk-body .desk-rail input, .desk-body .desk-rail select { font-size: 13.5px; min-height: 34px; }
+.desk-body .desk-rail .search-wrap .search-icon { width: 14px; height: 14px; }
+
+.desk-body #saved-list {
+  grid-row: 2; grid-column: 1 / -1;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  padding: 2px 0 4px;
+  min-width: 0;
+}
+.desk-body #saved-list:empty { display: none; }
+.desk-body .saved-card { flex: 0 0 auto; width: 228px; scroll-snap-align: start; }
+.desk-body .desk-rail .saved-card button[data-load] {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 10px 34px 10px 14px;
+  border: 1px solid var(--desk-rule);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--desk-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.desk-body .desk-rail .saved-card button[data-load]:hover { background: var(--hover); border-color: var(--line-strong); }
+.desk-body .desk-rail .saved-card button[aria-current=true] {
+  background: var(--desk-v-soft);
+  border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--desk-v);
+}
+.desk-body .saved-card small {
+  margin-top: 3px;
+  font-size: 12px; font-weight: 400; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-body .desk-rail .saved-card .saved-delete { top: 50%; right: 5px; transform: translateY(-50%); border-radius: var(--r-sm); }
+.desk-body .saved-empty { margin: 0; padding: 4px 0; text-align: left; font-size: 13px; color: var(--text-3); }
+.desk-body .rail-note { grid-row: 3; grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--text-3); }
+
+/* ---------- Forms: open, no boxes around groups ---------- */
+.desk-body .desk-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.desk-body .field { gap: 7px; margin-bottom: 18px; color: var(--desk-ink); font-size: 15px; font-weight: 550; }
+.desk-body .field-grid { gap: 0 20px; }
+.desk-body .field-grid.title-price { grid-template-columns: minmax(0, 1fr) 190px; }
+:where(.desk-main) input:not([type=checkbox]):focus,
+:where(.desk-main) textarea:focus,
+:where(.desk-main) select:focus,
+.desk-body .desk-rail input:focus,
+.desk-body .desk-rail select:focus {
+  outline: none;
+  border-color: var(--desk-v);
+  box-shadow: 0 0 0 3px var(--desk-v-ring);
+}
+.desk-body .check-line input { accent-color: var(--desk-v); }
+
+.desk-body .section-head { margin-bottom: 18px; align-items: baseline; }
+.desk-body .section-head h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.desk-body .section-head > span, .desk-body .tag-outline { font-size: 14px; color: var(--text-3); white-space: normal; }
+.desk-body .desk-panel h3 { font-size: 18px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; }
+.desk-body .desk-panel h4 { font-size: 14px; font-weight: 650; letter-spacing: -0.005em; }
+.desk-body .section-note { color: var(--text-2); font-size: 13.5px; }
+.desk-body .subhead { margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--desk-rule); }
+
+/* Intake */
+.desk-body .intake { padding: 20px 0 8px; }
+.desk-body .ebay-intake { gap: 12px; padding-bottom: 24px; margin-bottom: 24px; border-bottom-color: var(--desk-rule); }
+.desk-body .intake-actions { gap: 16px; margin-top: 4px; }
+.desk-body .intake-examples { margin-top: 24px; padding-top: 18px; border-top-color: var(--desk-rule); }
+.desk-body .intake-examples .link-button:hover { color: var(--desk-v); }
+
+/* ---------- Buttons: vermilion for the primary action ---------- */
+:root .desk-body button.primary,
+:root[data-theme="light"] .desk-body button.primary {
+  background: var(--desk-v);
+  border-color: var(--desk-v);
+  box-shadow: none;
+  color: var(--desk-v-text);
+  font-weight: 600;
+}
+:root .desk-body button.primary:hover,
+:root[data-theme="light"] .desk-body button.primary:hover { background: var(--desk-v-hover); border-color: var(--desk-v-hover); }
+.desk-body button:focus-visible, .desk-body .desk-button:focus-visible { outline: 2px solid var(--desk-v); outline-offset: 2px; }
+
+/* ---------- Workspace: header, decision band, tabs, content ---------- */
+.desk-body #workspace { display: flex; flex-direction: column; }
+.desk-body .desk-workgrid { display: contents; }
+.desk-body .workspace-head { order: 1; }
+.desk-body #stale-warning { order: 2; }
+.desk-body .decision-panel { order: 3; }
+.desk-body .desk-tabs { order: 4; }
+.desk-body .desk-content { order: 5; min-width: 0; }
+
+.desk-body .workspace-head {
+  gap: 20px;
+  margin: 0;
+  padding: 32px 0 24px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.desk-body .intake:not(.intake--collapsed) + #workspace .workspace-head { margin-top: 24px; border-top: 1px solid var(--desk-rule); }
+.desk-body .deal-thumb { width: 96px; height: 72px; background: var(--inset); }
+.desk-body .workspace-head h2 { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; margin-top: 6px; }
+.desk-body .desk-kicker { font-size: 14px; color: var(--text-3); }
+.desk-body .capture-badge { background: transparent; border: 1px solid var(--desk-rule); color: var(--text-2); }
+.desk-body .deal-ask { padding: 0 4px; }
+.desk-body .deal-ask strong { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; }
+.desk-body .workspace-head .button-row { gap: 8px; }
+
+/* Decision band: the private verdict, full width above the tabs */
+.desk-body .decision-panel {
+  position: static;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  column-gap: 40px;
+  align-items: start;
+  padding: 24px 0;
+  border-top: 1px solid var(--desk-rule);
+  border-bottom: 1px solid var(--desk-rule);
+}
+.desk-body .decision-panel > * { grid-column: 1; }
+.desk-body .decision-panel .desk-kicker { color: var(--desk-v); font-weight: 600; }
+.desk-body .decision-panel h3 { margin: 6px 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; }
+.desk-body #decision-reason { font-size: 14px; color: var(--text-2); }
+.desk-body .decision-totals {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 16px 0;
+}
+.desk-body .decision-totals > div { padding: 2px 20px; border-top: 0; border-left: 1px solid var(--desk-rule); }
+.desk-body .decision-totals dt { margin-bottom: 6px; font-size: 14px; color: var(--text-2); }
+.desk-body .decision-totals dd { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; color: var(--desk-ink); }
+.desk-body #max-offer { font-size: 20px; font-weight: 600; color: var(--text-2); }
+.desk-body #max-offer.has-ceiling { font-size: 28px; font-weight: 700; color: var(--desk-v); }
+.desk-body .decision-panel #money-error:empty { display: none; }
+.desk-body .decision-panel .desk-details { margin-top: 14px; }
+.desk-body .decision-panel .desk-warning { margin: 12px 0 0; }
+.desk-body .decision-foot { margin-top: 14px; font-size: 14px; color: var(--text-3); }
+
+/* Tabs: underline, active in vermilion */
+.desk-body .desk-tabs { gap: 8px; margin: 8px 0 32px; box-shadow: inset 0 -1px 0 var(--desk-rule); }
+.desk-body .desk-tabs button { min-height: 46px; padding: 0 14px; font-size: 14.5px; font-weight: 550; color: var(--text-3); }
+.desk-body .desk-tabs button[aria-selected=true] { color: var(--desk-ink); font-weight: 650; }
+.desk-body .desk-tabs button[aria-selected=true]::after { left: 10px; right: 10px; height: 2px; border-radius: 0; background: var(--desk-v); }
+
+/* Evidence: sections divided by rules instead of cards */
+.desk-body .desk-panel.bento-stack { gap: 0; }
+.desk-body .bento-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.desk-body .bento-stack > .bento-card { padding-bottom: 32px; }
+.desk-body .bento-grid { gap: 0 48px; padding-top: 32px; border-top: 1px solid var(--desk-rule); }
+.desk-body .bento-grid .subhead { margin-top: 0; padding-top: 0; border-top: 0; }
+.desk-body .bento-card .section-head { margin-bottom: 8px; }
+/* The local flip estimate is the one highlighted note in the evidence. */
+.desk-body #desk-local-flip .bento-card {
+  background: var(--desk-v-soft) !important;
+  border-left: 3px solid var(--desk-v);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+.desk-body #desk-local-flip .subhead { margin-top: 0; padding-top: 0; border-top: 0; }
+
+.desk-body .part-fact { grid-template-columns: 128px minmax(0, 1fr); gap: 20px; padding: 16px 0; border-bottom-color: var(--desk-rule); }
+.desk-body .part-fact > span { font-size: 13px; color: var(--text-3); }
+.desk-body .part-fact strong { font-weight: 650; font-size: 15px; }
+.desk-body .desk-list li { margin-bottom: 10px; line-height: 1.5; }
+.desk-body .desk-details { border-top-color: var(--desk-rule); }
+.desk-body .desk-details summary:hover, .desk-body .part-fact details summary:hover { color: var(--desk-v); }
+
+/* Costs */
+.desk-body .exit-inputs { gap: 48px; margin-top: 20px; }
+.desk-body .exit-inputs h4 { padding-bottom: 10px; margin-bottom: 16px; border-bottom: 1px solid var(--desk-rule); }
+
+/* Seller */
+.desk-body #panel-seller .button-row { margin-bottom: 8px; }
+.desk-body #pickup-checklist .check-line { border-bottom-color: var(--desk-rule); }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1180px) {
+  .desk-body .decision-panel { grid-template-columns: 1fr; }
+  .desk-body .decision-totals { grid-column: 1; grid-row: auto; margin-top: 20px; }
+  .desk-body .decision-totals > div:first-child { padding-left: 0; border-left: 0; }
+}
+
+@media (max-width: 900px) {
+  .desk-body .desk-shell { padding: 0 24px; }
+  .desk-body .desk-rail { grid-template-columns: minmax(0, 1fr) minmax(0, 150px) auto; padding-top: 18px; }
+  .desk-body .desk-rail .rail-head h1 { grid-row: 1; grid-column: 1 / 3; }
+  .desk-body .desk-rail #new-deal { grid-row: 1; grid-column: 3; }
+  .desk-body .desk-rail .field:has(#saved-search) { grid-row: 2; grid-column: 1 / 3; }
+  .desk-body .desk-rail .field:has(#saved-filter) { grid-row: 2; grid-column: 3; }
+  .desk-body #saved-list { grid-row: 3; max-height: none; overflow-y: hidden; }
+  .desk-body .rail-note { display: none; }
+  .desk-body .bento-grid { gap: 0; }
+  .desk-body .bento-grid > .bento-card + .bento-card { margin-top: 32px; padding-top: 32px; border-top: 1px solid var(--desk-rule); }
+  .desk-body .workspace-head { flex-wrap: wrap; }
+  .desk-body .workspace-head .deal-heading { flex-basis: calc(100% - 120px); }
+  .desk-body .workspace-head .button-row { width: 100%; }
+  /* Two columns of figures; the flip profit cell can be hidden, so no column dividers here. */
+  .desk-body .decision-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
+  .desk-body .decision-totals > div { padding: 0; border-left: 0; }
+}
+
+@media (max-width: 640px) {
+  .desk-body .desk-shell { padding: 0 16px; }
+  .desk-body .desk-rail { grid-template-columns: minmax(0, 1fr) auto; }
+  .desk-body .desk-rail .rail-head h1 { grid-column: 1; }
+  .desk-body .desk-rail #new-deal { grid-column: 2; }
+  .desk-body .desk-rail .field:has(#saved-search) { grid-row: 2; grid-column: 1 / -1; }
+  .desk-body .desk-rail .field:has(#saved-filter) { grid-row: 3; grid-column: 1 / -1; }
+  .desk-body #saved-list { grid-row: 4; }
+  .desk-body .saved-card { width: min(228px, 78vw); }
+  .desk-body .workspace-head { padding-top: 24px; gap: 14px; }
+  .desk-body .workspace-head h2 { font-size: 24px; }
+  .desk-body .deal-thumb { width: 72px; height: 56px; }
+  .desk-body .workspace-head .deal-heading { flex-basis: calc(100% - 90px); }
+  .desk-body .deal-ask strong { font-size: 24px; }
+  .desk-body .decision-totals dd, .desk-body #max-offer.has-ceiling { font-size: 22px; }
+  .desk-body .field-grid.title-price { grid-template-columns: 1fr; }
+  .desk-body .exit-inputs { gap: 24px; }
+  .desk-body .part-fact { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
+  .desk-body .desk-tabs { margin-bottom: 24px; }
+  .desk-body .desk-tabs button { padding: 0 8px; font-size: 13.5px; }
+}
