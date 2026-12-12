@@ -52,7 +52,7 @@ Eliminate the bottlenecks that currently waste quota, throttle refreshes, and re
 - Compute a risk-adjusted expected value (EV) incorporating estimated DOA/return probability so high-margin protected listings are not discarded blindly.
 
 ### 1.4 Dedicated Best Offer and auction sourcing lanes (`engine/bidding.py`)
-- **Best Offer lane:** Surface clean, working `best_offer=True` listings priced up to +15% over market, ranked by listing age, prior price cuts, and gap to your `30% off market` offer target.
+- **Best Offer lane:** Surface clean, working `best_offer=True` listings priced up to +15% over market, ranked by listing age, prior price cuts, and gap to your `80% of listed price` offer target.
 - **Ending-soon auction lane:** Fold `FLIP_AUCTION_WATCHLIST` into the main Assembly and Scanner feed with an exact **Max Snipe Bid** (`max_delivered - shipping - tax`) and T-15 minute push alerts when headroom clears your target margin.
 
 ---

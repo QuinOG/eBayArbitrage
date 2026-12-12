@@ -70,8 +70,9 @@ function profitFor(ctx){
 }
 function selectedSlot(p,ctx){return ctx.slots.find(s=>s.source==='listing'&&s.id===p.id)}
 function offerAmount(p){
- if(!p||!p.market||p.market<=0)return null;
- const amt=Math.floor(p.market*0.7);
+ const listed=p?.asking!=null?p.asking:p?.price;
+ if(!listed||listed<=0)return null;
+ const amt=Math.floor(listed*0.8);
  return amt>=1?amt:null;
 }
 function action(p,matched){
@@ -80,7 +81,7 @@ function action(p,matched){
   if(url){
    const amt=p.bestOffer?offerAmount(p):null;
    const offerBtn=amt!=null
-    ?'<button type="button" class="offer-action" data-offer="'+amt+'" data-url="'+esc(url)+'" title="Copy offer amount and open eBay to submit Best Offer">Offer $'+amt+' (30% off market)</button>'
+    ?'<button type="button" class="offer-action" data-offer="'+amt+'" data-url="'+esc(url)+'" title="Copy offer amount and open eBay to submit Best Offer">Offer $'+amt+' (80% of list)</button>'
     :'';
    return '<span class="hero-actions"><a class="orange-action" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">View on eBay '+icon('out')+'</a>'+offerBtn+'</span>';
   }
