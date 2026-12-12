@@ -279,8 +279,12 @@ def _type_reasons(listing, search):
     if "Bundle in the" in flags or scanner.BUNDLE.search(title):
         reasons.append("bundle")
     specifics_text = " ".join(str(s) for s in (listing.get("specifics") or []))
+    desc_lines = scanner.description_lines(listing)
+    desc_text = " ".join(desc_lines)
     if (scanner.PREBUILT.search(title) or scanner.SMALL_PC.search(title)
-            or scanner.LAPTOP_RAM.search(title) or scanner.LAPTOP_RAM.search(specifics_text)):
+            or scanner.LAPTOP_RAM.search(title) or scanner.LAPTOP_RAM.search(specifics_text)
+            or scanner.SODIMM_PART_NUMBERS.search(desc_text)
+            or scanner._match_non_negated_desc(scanner.SODIMM_STRICT, desc_lines)):
         reasons.append("laptop_or_oem")
     return reasons
 
@@ -308,6 +312,11 @@ def _identity_reasons(listing):
         if listing.get("meets_min_spec") is False:
             note = str(listing.get("min_spec_note") or "")
             reasons.append("unsupported_variant" if note.startswith("Unsupported variant") else "below_min_spec")
+        if part["part"] == "ram":
+            import scanner
+            header = " ".join([listing.get("title") or "", *(str(s) for s in (listing.get("specifics") or []))])
+            if not (scanner.DESKTOP_GAMING_RAM.search(header) or scanner.DESKTOP_FORM_CONFIRM.search(header)):
+                reasons.append("unsupported_variant")
     return reasons
 
 

@@ -279,5 +279,94 @@ class QualifyDealsTest(DecisionTestCase):
         self.assertEqual(result["deal_decision"]["reasons"], ["details_missing"])
 
 
+class RamFormFactorTest(DecisionTestCase):
+    RAM = {"name": "RAM", "parts": ["ram"], "required": ["ram"]}
+
+    def ram_decision(self, title, *, specifics=None, description=None, price=35.0):
+        listing = scored(
+            title,
+            price=price,
+            shipping=0.0,
+            search=self.RAM,
+            specifics=list(specifics or []),
+            description=list(WORKING if description is None else description),
+        )
+        return self.decide(listing, market(8000), search=self.RAM)
+
+    def test_mislisted_paymore_sodimm_with_udimm_specifics_is_rejected(self):
+        d = self.ram_decision(
+            "SK Hynix HMA81GU6DJR8N-XU 8GB (1x8GB) RAM DDR4 3200MHz",
+            specifics=["Brand: SK Hynix", "Form Factor: UDIMM", "Model: HMA81GU6DJR8N-XU"],
+            description=[
+                "Serial#",
+                "HMA81GS6AFR8NUHN0AC840",
+                "This RAM does not include a heat sink.",
+                "This device is in fully working, used condition. It has been fully tested.",
+            ],
+        )
+        self.assertFalse(d["eligible"])
+        self.assertIn("laptop_or_oem", d["reasons"])
+        self.assertIn("unsupported_variant", d["reasons"])
+
+    def test_oem_and_retail_sodimm_part_numbers_are_rejected(self):
+        cases = [
+            "Kingston KKRVFX 16GB (2x8GB) RAM DDR4 3200MHz MIF 350EE8FF",
+            "Samsung DDR5-4800B (1Rx16) 16GB (2x8GB) RAM DDR5 4800MHz M425R1GB4BB0-CQK0L",
+            "SK Hynix HMCG88AGBSA092NAA 32GB (2x16GB) RAM DDR5 5600MHz",
+            "Micron MTA16ATF2G64HZ-3G2J1 16GB (1x16GB) RAM DDR4 3200MHz",
+            "Micron Crucial 32GB (2x16GB) RAM DDR4 3200MHz CT16G4SFRA32A.M16FE",
+            "Kingston FURY 32GB (2x16GB) RAM DDR4 3200MHz HX424S14BK2/32",
+            "Kingston FURY Impact 32GB (2x16GB) RAM DDR5 4800MHz KF548S38IBK2-32",
+            "Corsair Vengeance 32GB (2x16GB) DDR5 4800MHz CMSX32GX5M2A4800C40",
+            "ADATA AD4S320032G22-BGN 32GB (1x32GB) RAM DDR4 3200MHz",
+            "SMART ST2046SO410825-SE 32GB (2x16GB) RAM DDR4 3200MHz",
+            "Kingston 16GB (2x8GB) DDR4 2400T-SA-11 RAM",
+            "Samsung 16GB (2x8GB) DDR4 3200MHz PC4-3200AA-SC0-11",
+        ]
+        for title in cases:
+            with self.subTest(title=title):
+                d = self.ram_decision(title)
+                self.assertFalse(d["eligible"], f"Expected rejection for {title}")
+                self.assertTrue(
+                    {"laptop_or_oem", "unsupported_variant", "below_min_spec"} & set(d["reasons"]),
+                    d["reasons"],
+                )
+
+    def test_bare_oem_udimm_ecc_and_unverified_form_factor_are_rejected(self):
+        cases = [
+            ("Samsung 32GB (2x16GB) DDR4 3200 UDIMM Desktop RAM M378A2K43EB1-CWE", ["Form Factor: UDIMM"], None),
+            ("Crucial 32GB Kit (2x16GB) DDR4 3200 Desktop RAM CT16G4DFRA32A UDIMM", ["Form Factor: UDIMM"], None),
+            ("Generic 16GB (2x8GB) DDR4 3200 RAM", [], None),
+            ("Kingston 32GB (2x16GB) DDR4 3200 ECC UDIMM Desktop RAM", ["Form Factor: UDIMM", "Error Correction: ECC"], None),
+            (
+                "Corsair Vengeance LPX 16GB (2x8GB) DDR4 3200 Desktop RAM",
+                ["Form Factor: UDIMM"],
+                ["This RAM does not include a heat sink. Tested and working."],
+            ),
+        ]
+        for title, specs, desc in cases:
+            with self.subTest(title=title):
+                d = self.ram_decision(title, specifics=specs, description=desc)
+                self.assertFalse(d["eligible"], f"Expected rejection for {title}")
+                self.assertIn("unsupported_variant", d["reasons"])
+
+    def test_gaming_desktop_ram_kits_pass(self):
+        cases = [
+            ("Corsair Vengeance LPX 16GB (2x8GB) DDR4 3200MHz", ["Form Factor: UDIMM"], ["Hynix CJR die. Tested and working."]),
+            (
+                "Corsair Vengeance LPX 32GB (2x16GB) DDR4 3200MHz",
+                ["Form Factor: DIMM"],
+                ["Tested and working. NOT for laptops (needs SODIMM) or servers that require registered ECC (RDIMM) memory."],
+            ),
+            ("G.Skill Ripjaws V 32GB (2x16GB) DDR4-3600 CL16", [], None),
+            ("Kingston FURY Beast 32GB (2x16GB) DDR5 6000 UDIMM", ["Form Factor: UDIMM"], None),
+            ("Apacer 32GB (4x8GB) DDR4-2400 288-Pin Unbuffered DIMM RAM", ["Form Factor: DIMM"], None),
+        ]
+        for title, specs, desc in cases:
+            with self.subTest(title=title):
+                d = self.ram_decision(title, specifics=specs, description=desc)
+                self.assertTrue(d["eligible"], f"Expected pass for {title}, got {d['reasons']}")
+
+
 if __name__ == "__main__":
     unittest.main()

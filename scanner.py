@@ -13,8 +13,9 @@ import re
 
 import config
 from prices import PRICES, lookup
-from data.sold_parser import (CHIPSET, MODEL_PATTERNS, MOBO_JUNK, OEM_OR_LAPTOP, extract_gpu, extract_mobo,
-                              extract_ram)
+from data.sold_parser import (CHIPSET, DESKTOP_FORM_CONFIRM, DESKTOP_GAMING_RAM, LAPTOP_RAM, MODEL_PATTERNS,
+                              MOBO_JUNK, OEM_BARE_RAM, OEM_OR_LAPTOP, SERVER_RAM_PART_NUMBERS, SERVER_RAM_STRICT,
+                              SODIMM_PART_NUMBERS, SODIMM_STRICT, extract_gpu, extract_mobo, extract_ram)
 
 PART_NAMES = {"cpu": "CPU", "mobo": "Motherboard", "ram": "RAM", "gpu": "GPU"}
 
@@ -106,9 +107,9 @@ COUNT_SIZE = re.compile(r"(?:\(([1-8])\)\s*x?\s*(\d{1,3})\s*gb\b|\b([1-8])\s+(\d
 SIZE_IN = re.compile(r"\b(\d{1,3})\s*gb\s*(ddr\d\s*)?\(?\s*([1-8])\s*(?:x\s*)?(?:sticks?|modules?|dimms?)\)?", re.IGNORECASE)
 # The kit layout is written as one stick: "1x16GB", "16GB x1", "single stick"
 ONE_STICK = re.compile(r"\b1\s*x\s*\d+\s*gb|\d+\s*gb\s*x\s*1\b|single\s*(?:stick|module|dimm|channel)", re.IGNORECASE)
-LAPTOP_RAM = re.compile(
-    r"\bso[\s-]*dimm\b|small[\s-]+outline|\blaptop\b|\bnotebook\b|\bmacbook\b|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|"
-    r"\bm471[a-z0-9]+|\bhma8[a-z0-9]*gs[a-z0-9]*|\bmta[a-z0-9]*sf[a-z0-9]*|\bct\d+g\d+sfd",
+NO_HEATSINK_RAM = re.compile(
+    r"does\s+not\s+include\s+a\s+heat\s*sink|\bno\s+heat\s*(?:sink|spreader)s?\b|"
+    r"\bwithout\s+(?:a\s+)?heat\s*(?:sink|spreader)s?\b|\bbare\s+pcb\b|\bgreen\s+pcb\b",
     re.IGNORECASE,
 )
 
@@ -969,14 +970,47 @@ UNSUPPORTED_VARIANTS = [
                                           r"\bmxm\b", re.IGNORECASE)),
     ("Mac edition", re.compile(r"\bmac\s*(?:pro\s+)?(?:edition|version|flashed)\b|\bfor\s+(?:apple\s+)?mac\s*pro\b",
                                re.IGNORECASE)),
-    ("server memory", re.compile(r"\b(?:l?rdimm|registered|reg\s+ecc|ecc\s+reg)\b", re.IGNORECASE)),
+    ("server memory", SERVER_RAM_STRICT),
 ]
 
 
+_DESC_DISCLAIMER_NEG = re.compile(
+    r"\b(?:not\s+(?:for|compatible|supported|a|an)|does\s+not\s+(?:fit|work|support)|won'?t\s+(?:fit|work)|"
+    r"incompatible\s+with|non[- ]?(?:ecc|registered|server|sodimm))\b",
+    re.IGNORECASE,
+)
+
+
+def _match_non_negated_desc(pattern, desc_lines):
+    """Find pattern in description lines, ignoring negated compatibility disclaimers ('NOT for laptops (needs SODIMM)')."""
+    for line in desc_lines:
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", line or ""):
+            m = pattern.search(sentence)
+            if m and not _DESC_DISCLAIMER_NEG.search(sentence[:m.start()]):
+                return m
+    return None
+
+
 def unsupported_variant(listing, parts):
-    """A reason string when the title or item specifics name a variant gaming builds can't use, else ""."""
+    """A reason string when the title, specifics, or description name a variant gaming builds can't use, else ""."""
     kinds = {p.get("part") for p in parts or []}
-    lines = [listing.get("title") or "", *(listing.get("specifics") or [])]
+    title = listing.get("title") or ""
+    specifics = list(listing.get("specifics") or [])
+    desc = description_lines(listing)
+    lines = [title, *specifics]
+    ram_lines = [*lines, *desc]
+    if "ram" in kinds:
+        for line in lines:
+            m = LAPTOP_RAM.search(line)
+            if m:
+                return f"Unsupported variant: laptop SODIMM memory ('{m[0]}')"
+        for line in desc:
+            m = SODIMM_PART_NUMBERS.search(line)
+            if m:
+                return f"Unsupported variant: laptop SODIMM memory ('{m[0]}')"
+        m = _match_non_negated_desc(SODIMM_STRICT, desc)
+        if m:
+            return f"Unsupported variant: laptop SODIMM memory ('{m[0]}')"
     for label, pattern in UNSUPPORTED_VARIANTS:
         if label == "laptop or MXM graphics" and "gpu" not in kinds:
             continue
@@ -986,6 +1020,25 @@ def unsupported_variant(listing, parts):
             m = pattern.search(line)
             if m:
                 return f"Unsupported variant: {label} ('{m[0]}')"
+        if label == "server memory":
+            for line in desc:
+                m = SERVER_RAM_PART_NUMBERS.search(line)
+                if m:
+                    return f"Unsupported variant: {label} ('{m[0]}')"
+            m = _match_non_negated_desc(pattern, desc)
+            if m:
+                return f"Unsupported variant: {label} ('{m[0]}')"
+    if "ram" in kinds:
+        # Bare green OEM pulls and no-heatsink modules are not gaming desktop RAM kits.
+        is_gaming_line = bool(DESKTOP_GAMING_RAM.search(title))
+        for line in ram_lines:
+            m = NO_HEATSINK_RAM.search(line)
+            if m:
+                return f"Unsupported variant: bare OEM memory ('{m[0]}')"
+            if not is_gaming_line:
+                m = OEM_BARE_RAM.search(line)
+                if m:
+                    return f"Unsupported variant: bare OEM memory ('{m[0]}')"
     return ""
 
 

@@ -117,7 +117,7 @@ GAMING_MIN_SPEC = {
     # Desktop memory: DDR generation and total kit size. Laptop (SODIMM) and server (ECC RDIMM) memory
     # doesn't fit a gaming desktop board.
     "ram_min_ddr": 4,
-    "ram_min_total_gb": 8,
+    "ram_min_total_gb": 16,
 }
 
 EBAY_DAILY_CALL_BUDGET = 4500  # soft safety cap below eBay Browse API's 5,000/day limit

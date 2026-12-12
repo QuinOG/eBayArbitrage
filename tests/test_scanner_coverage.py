@@ -92,7 +92,7 @@ class CurrentVersusStaleModelTest(unittest.TestCase):
         ("cpu", "Core i3-12100F"), ("cpu", "Ryzen 5 5500"), ("cpu", "Core i5-10400F"),
         ("gpu", "RX 6600"), ("gpu", "RTX 3050 6GB"), ("gpu", "Arc B570"), ("gpu", "GTX 1660 SUPER"),
         ("mobo", "ASRock A520M-HDV"), ("mobo", "MSI H610M-E"), ("mobo", "ASUS B450M-A"),
-        ("ram", "DDR4 Desktop 8GB (1x8GB) 3200"), ("ram", "DDR4 Desktop 16GB (2x8GB) 3200"),
+        ("ram", "DDR4 Desktop 16GB (2x8GB) 3200"),
     ]
     STALE = [
         ("cpu", "Core i3-3220"), ("cpu", "Core i3-3240"), ("cpu", "Core i5-3470"), ("cpu", "Core i7-4790K"),
@@ -101,6 +101,7 @@ class CurrentVersusStaleModelTest(unittest.TestCase):
         ("mobo", "ASUS PRIME A320M-K"), ("mobo", "Gigabyte H110M-S2H"), ("mobo", "ASUS Z97-A"),
         ("mobo", "ASRock X99 Extreme4"),
         ("ram", "DDR3 Desktop 16GB (2x8GB) 1600"), ("ram", "DDR4 Desktop 4GB (1x4GB) 2400"),
+        ("ram", "DDR4 Desktop 8GB (1x8GB) 3200"),
         ("ram", "DDR4 Laptop 16GB (2x8GB) 3200"), ("ram", "DDR4 Server 32GB (1x32GB)"),
     ]
 
@@ -125,14 +126,14 @@ class CurrentVersusStaleModelTest(unittest.TestCase):
 
     def test_minimums_follow_config(self):
         spec = {**config.GAMING_MIN_SPEC, "ryzen_min_number": 3600,
-                "intel_cpu_floors": {12: "i5-12400"}, "ram_min_total_gb": 16,
+                "intel_cpu_floors": {12: "i5-12400"}, "ram_min_total_gb": 32,
                 "obsolete_board_chipsets": [*config.GAMING_MIN_SPEC["obsolete_board_chipsets"], "B450"]}
         with mock.patch.object(config, "GAMING_MIN_SPEC", spec):
             self.assertFalse(scanner.cpu_meets_min_spec("Ryzen 5 2600")[0])
             self.assertTrue(scanner.cpu_meets_min_spec("Ryzen 5 3600")[0])
             self.assertFalse(scanner.cpu_meets_min_spec("Core i3-12100F")[0])
             self.assertFalse(scanner.cpu_meets_min_spec("Core i7-8700")[0])
-            self.assertFalse(scanner.ram_meets_min_spec("DDR4 Desktop 8GB (1x8GB) 3200")[0])
+            self.assertFalse(scanner.ram_meets_min_spec("DDR4 Desktop 16GB (2x8GB) 3200")[0])
             self.assertFalse(scanner.mobo_meets_min_spec("MSI B450 TOMAHAWK")[0])
 
 

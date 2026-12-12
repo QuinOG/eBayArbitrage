@@ -892,86 +892,67 @@ mobo,Z370M,69.19,1,low,fallback
 mobo,Z370XP,84.96,1,low,fallback
 mobo,A620AM,49.99,1,low,fallback
 mobo,H370N,133.0,1,low,fallback
-ram,DDR4 Desktop 16GB (2x8GB) 3200,79.99,147,high,exact
-ram,DDR4 Desktop 32GB (2x16GB) 3200,170.19,105,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 3200,80.96,133,high,exact
+ram,DDR4 Desktop 32GB (2x16GB) 3200,173.41,94,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 6000,399.99,76,high,exact
-ram,DDR4 Desktop 16GB (1x16GB) 3200,71.24,68,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 2400,30.14,63,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 3200,35.15,63,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 2666,29.98,61,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 3600,84.99,59,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 3000,72.67,56,high,exact
-ram,DDR4 Desktop 16GB (2x8GB) 2400,54.84,53,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3600,184.56,53,high,exact
-ram,DDR4 Desktop 16GB (2x8GB) 2666,63.18,49,high,exact
-ram,DDR4 Desktop 16GB (1x16GB) 2666,62.32,41,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 2400,54.91,39,high,exact
+ram,DDR4 Desktop 16GB (1x16GB) 3200,76.37,33,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 6000,225.18,32,high,exact
-ram,DDR5 Desktop 16GB (1x16GB) 5600,200.7,28,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 2666,66.52,31,high,exact
 ram,DDR5 Desktop 64GB (2x32GB) 6000,802.38,26,high,exact
-ram,DDR4 Desktop 16GB (1x16GB) 2400,64.02,22,high,exact
-ram,DDR4 Desktop 32GB (1x32GB) 3200,154.56,21,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 2133,27.89,20,high,exact
-ram,DDR4 Desktop 32GB (2x16GB) 2666,128.32,18,high,exact
 ram,DDR4 Desktop 64GB (2x32GB) 3200,385.99,18,high,exact
-ram,DDR5 Desktop 32GB (2x16GB) 5600,375.89,17,high,exact
-ram,DDR5 Desktop 16GB (1x16GB) 4800,174.99,16,high,exact
 ram,DDR4 Desktop 64GB (2x32GB) 3600,410.6,15,high,exact
-ram,DDR4 Desktop 8GB (2x4GB) 2400,33.81,15,high,exact
-ram,DDR4 Desktop 32GB (4x8GB) 2400,115.0,13,high,exact
+ram,DDR4 Desktop 32GB (1x32GB) 3200,156.35,13,high,exact
 ram,DDR4 Desktop 32GB (4x8GB) 3200,156.73,13,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 5200,205.72,13,high,exact
+ram,DDR4 Desktop 16GB (1x16GB) 2666,62.81,12,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 5200,363.31,12,high,exact
-ram,DDR4 Desktop 16GB (2x8GB) 2133,56.56,11,high,exact
-ram,DDR4 Desktop 8GB (1x8GB),31.0,11,high,exact
-ram,DDR5 Desktop 64GB (2x32GB) 5600,799.99,11,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3000,154.99,10,high,exact
-ram,DDR5 Desktop 16GB (2x8GB) 5600,169.97,10,high,exact
+ram,DDR5 Desktop 16GB (1x16GB) 5600,199.99,10,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 6400,401.49,10,high,exact
 ram,DDR5 Desktop 64GB (2x32GB),800.95,10,high,exact
-ram,DDR4 Desktop 32GB (2x16GB),150.0,9,high,exact
-ram,DDR4 Desktop 32GB (2x16GB) 2400,114.34,9,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 2133,57.98,9,high,exact
 ram,DDR4 Desktop 32GB (4x8GB) 3000,140.0,9,high,exact
-ram,DDR5 Desktop 32GB (1x32GB) 5600,380.0,9,high,exact
-ram,DDR5 Desktop 8GB (1x8GB) 4800,95.57,9,high,exact
-ram,DDR4 Desktop 16GB (1x16GB) 2133,51.14,8,high,exact
+ram,DDR5 Desktop 32GB (2x16GB) 5600,389.99,9,high,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3000,65.76,8,high,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3600,93.35,8,high,exact
 ram,DDR4 Desktop 16GB (2x8GB),65.78,8,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 3000,34.99,8,high,exact
 ram,DDR5 Desktop 16GB (2x8GB) 5200,215.82,8,high,exact
-ram,DDR5 Desktop 32GB (1x32GB) 4800,349.99,8,high,exact
-ram,DDR5 Desktop 8GB (1x8GB) 5600,95.32,8,high,exact
+ram,DDR5 Desktop 64GB (2x32GB) 5600,800.0,8,high,exact
+ram,DDR4 Desktop 32GB (2x16GB),159.99,7,high,exact
 ram,DDR4 Desktop 64GB (4x16GB) 3200,319.99,7,high,exact
-ram,DDR4 Desktop 8GB (1x8GB) 3600,70.0,7,high,exact
-ram,DDR4 Desktop 8GB (2x4GB) 2666,29.12,7,high,exact
-ram,DDR5 Desktop 32GB (2x16GB),400.0,7,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 7200,410.0,7,high,exact
-ram,DDR5 Desktop 64GB (2x32GB) 4800,699.99,7,high,exact
 ram,DDR4 Desktop 16GB (1x16GB),59.29,6,high,exact
+ram,DDR4 Desktop 16GB (1x16GB) 2400,59.87,6,high,exact
 ram,DDR4 Desktop 32GB (1x32GB) 3600,197.97,6,high,exact
-ram,DDR4 Desktop 32GB (2x16GB) 2133,122.95,6,high,exact
 ram,DDR4 Desktop 32GB (4x8GB),178.37,6,high,exact
-ram,DDR4 Desktop 32GB (4x8GB) 2133,93.0,6,high,exact
-ram,DDR4 Desktop 32GB (4x8GB) 2666,117.5,6,high,exact
 ram,DDR4 Desktop 32GB (4x8GB) 3600,162.5,6,high,exact
-ram,DDR4 Desktop 8GB (2x4GB) 2133,25.24,6,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 6400,224.98,6,high,exact
 ram,DDR5 Desktop 16GB (2x8GB) 6000,197.51,6,high,exact
-ram,DDR5 Desktop 32GB (2x16GB) 4800,389.5,6,high,exact
-ram,DDR5 Desktop 64GB (1x64GB) 5600,822.32,6,high,exact
+ram,DDR5 Desktop 32GB (2x16GB),423.19,6,high,exact
 ram,DDR5 Desktop 64GB (2x32GB) 6400,813.01,6,high,exact
 ram,DDR4 Desktop 128GB (4x32GB) 3200,789.99,5,high,exact
-ram,DDR4 Desktop 32GB (1x32GB),171.63,5,high,exact
+ram,DDR4 Desktop 32GB (2x16GB) 2133,124.95,5,high,exact
+ram,DDR4 Desktop 32GB (2x16GB) 2400,139.98,5,high,exact
+ram,DDR4 Desktop 32GB (4x8GB) 2400,109.99,5,high,exact
 ram,DDR4 Desktop 64GB (4x16GB) 3600,297.23,5,high,exact
-ram,DDR5 Desktop 16GB (1x16GB),206.56,5,high,exact
-ram,DDR5 Desktop 16GB (2x8GB),195.73,5,high,exact
+ram,DDR4 Desktop 32GB (2x16GB) 2666,149.99,4,high,exact
+ram,DDR5 Desktop 16GB (1x16GB) 4800,180.0,4,high,exact
+ram,DDR5 Desktop 16GB (2x8GB),208.34,4,high,exact
+ram,DDR5 Desktop 32GB (1x32GB) 4800,353.1,4,high,exact
+ram,DDR5 Desktop 32GB (2x16GB) 4800,389.5,4,high,exact
 ram,DDR5 Desktop 48GB (2x24GB) 8000,656.35,4,high,exact
+ram,DDR5 Desktop 64GB (1x64GB) 5600,807.0,4,high,exact
+ram,DDR5 Desktop 64GB (2x32GB) 4800,712.9,4,high,exact
 ram,DDR4 Desktop 128GB (4x32GB) 3600,1104.38,3,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 2933,53.99,3,high,exact
 ram,DDR4 Desktop 16GB (4x4GB) 3000,66.72,3,high,exact
+ram,DDR4 Desktop 32GB (1x32GB),263.95,3,high,exact
 ram,DDR4 Desktop 64GB (1x64GB) 3200,366.0,3,high,exact
-ram,DDR5 Desktop 16GB (2x8GB) 4800,174.99,3,high,exact
-ram,DDR5 Desktop 32GB (1x32GB),377.17,3,high,exact
+ram,DDR5 Desktop 16GB (2x8GB) 5600,169.95,3,high,exact
 ram,DDR5 Desktop 32GB (1x32GB) 6000,356.81,3,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 8000,336.0,3,high,exact
 ram,DDR5 Desktop 64GB (1x64GB),700.0,3,high,exact
@@ -980,88 +961,68 @@ ram,DDR5 Desktop 64GB (2x32GB) 5200,795.0,3,high,exact
 ram,DDR5 Desktop 96GB (2x48GB) 5600,1130.73,3,high,exact
 ram,DDR4 Desktop 128GB (1x128GB) 2666,142.93,2,low,exact
 ram,DDR4 Desktop 16GB (2x8GB) 4000,100.19,2,low,exact
-ram,DDR4 Desktop 16GB (4x4GB) 2400,55.0,2,low,exact
 ram,DDR4 Desktop 24GB (3x8GB),51.25,2,low,exact
 ram,DDR4 Desktop 32GB (1x32GB) 2133,110.0,2,low,exact
-ram,DDR4 Desktop 32GB (1x32GB) 2666,132.84,2,low,exact
 ram,DDR4 Desktop 32GB (1x32GB) 3000,132.98,2,low,exact
 ram,DDR4 Desktop 32GB (2x16GB) 4000,197.97,2,low,exact
-ram,DDR4 Desktop 40GB (5x8GB) 2666,188.8,2,low,exact
-ram,DDR4 Desktop 48GB (6x8GB) 2133,113.0,2,low,exact
+ram,DDR4 Desktop 32GB (4x8GB) 2133,117.4,2,low,exact
 ram,DDR4 Desktop 64GB (2x32GB),365.48,2,low,exact
-ram,DDR4 Desktop 64GB (2x32GB) 2400,262.49,2,low,exact
-ram,DDR4 Desktop 64GB (4x16GB) 2666,259.26,2,low,exact
 ram,DDR4 Desktop 64GB (4x16GB) 3000,359.4,2,low,exact
-ram,DDR4 Desktop 8GB (2x4GB) 3000,40.0,2,low,exact
-ram,DDR4 Desktop 8GB (2x4GB) 3200,41.97,2,low,exact
+ram,DDR5 Desktop 16GB (1x16GB),505.48,2,low,exact
+ram,DDR5 Desktop 32GB (1x32GB),391.04,2,low,exact
+ram,DDR5 Desktop 32GB (1x32GB) 5600,353.39,2,low,exact
 ram,DDR5 Desktop 48GB (2x24GB) 7200,607.5,2,low,exact
 ram,DDR5 Desktop 64GB (4x16GB) 6400,1280.66,2,low,exact
-ram,DDR5 Desktop 8GB (1x8GB),102.81,2,low,exact
 ram,DDR5 Desktop 96GB (2x48GB) 6000,1494.99,2,low,exact
 ram,DDR5 Desktop 96GB (2x48GB) 6400,1427.03,2,low,exact
 ram,DDR4 Desktop 128GB (1x128GB),800.0,1,low,exact
 ram,DDR4 Desktop 128GB (1x128GB) 3200,800.0,1,low,exact
-ram,DDR4 Desktop 128GB (4x32GB) 2133,499.99,1,low,exact
 ram,DDR4 Desktop 128GB (8x16GB) 3600,499.99,1,low,exact
-ram,DDR4 Desktop 12GB (3x4GB) 2133,25.63,1,low,exact
 ram,DDR4 Desktop 16GB (1x16GB) 1600,43.99,1,low,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3466,64.99,1,low,exact
 ram,DDR4 Desktop 16GB (1x16GB) 4800,165.0,1,low,exact
 ram,DDR4 Desktop 16GB (2x8GB) 4400,101.03,1,low,exact
 ram,DDR4 Desktop 16GB (4x4GB),64.95,1,low,exact
 ram,DDR4 Desktop 16GB (4x4GB) 2133,67.0,1,low,exact
+ram,DDR4 Desktop 16GB (4x4GB) 2400,55.0,1,low,exact
 ram,DDR4 Desktop 16GB (4x4GB) 2666,60.0,1,low,exact
-ram,DDR4 Desktop 24GB (1x24GB) 3200,78.67,1,low,exact
 ram,DDR4 Desktop 32GB (2x16GB) 2933,136.36,1,low,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3466,131.51,1,low,exact
-ram,DDR4 Desktop 48GB (6x8GB) 2400,139.98,1,low,exact
-ram,DDR4 Desktop 48GB (6x8GB) 3200,150.0,1,low,exact
-ram,DDR4 Desktop 64GB (1x64GB),466.79,1,low,exact
+ram,DDR4 Desktop 48GB (6x8GB) 2133,106.0,1,low,exact
 ram,DDR4 Desktop 64GB (1x64GB) 2933,569.98,1,low,exact
 ram,DDR4 Desktop 64GB (2x32GB) 2666,285.95,1,low,exact
 ram,DDR4 Desktop 64GB (2x32GB) 3000,256.34,1,low,exact
 ram,DDR4 Desktop 64GB (2x32GB) 4000,395.81,1,low,exact
 ram,DDR4 Desktop 64GB (2x32GB) 4400,894.07,1,low,exact
-ram,DDR4 Desktop 64GB (4x16GB) 2133,289.0,1,low,exact
 ram,DDR4 Desktop 64GB (4x16GB) 2400,249.95,1,low,exact
+ram,DDR4 Desktop 64GB (4x16GB) 2666,302.99,1,low,exact
 ram,DDR4 Desktop 64GB (4x16GB) 4000,370.0,1,low,exact
 ram,DDR4 Desktop 64GB (4x16GB) 4400,415.0,1,low,exact
 ram,DDR4 Desktop 64GB (8x8GB) 3600,277.0,1,low,exact
-ram,DDR4 Desktop 8GB (1x8GB) 2933,23.99,1,low,exact
-ram,DDR4 Desktop 8GB (1x8GB) 3466,40.0,1,low,exact
-ram,DDR4 Desktop 96GB (6x16GB) 2133,300.0,1,low,exact
 ram,DDR5 Desktop 128GB (2x64GB) 6000,2405.71,1,low,exact
 ram,DDR5 Desktop 128GB (2x64GB) 6400,2700.0,1,low,exact
+ram,DDR5 Desktop 16GB (2x8GB) 4800,164.99,1,low,exact
 ram,DDR5 Desktop 32GB (1x32GB) 6800,425.0,1,low,exact
 ram,DDR5 Desktop 32GB (4x8GB) 5200,375.0,1,low,exact
 ram,DDR5 Desktop 48GB (1x48GB) 6400,481.36,1,low,exact
 ram,DDR5 Desktop 48GB (1x48GB) 7200,427.38,1,low,exact
 ram,DDR5 Desktop 48GB (2x24GB) 5600,576.67,1,low,exact
 ram,DDR5 Desktop 48GB (2x24GB) 6800,605.93,1,low,exact
-ram,DDR5 Desktop 48GB (6x8GB) 4800,599.0,1,low,exact
-ram,DDR5 Desktop 64GB (1x64GB) 6400,899.99,1,low,exact
 ram,DDR5 Desktop 64GB (2x32GB) 4400,855.71,1,low,exact
 ram,DDR5 Desktop 64GB (2x32GB) 6800,799.0,1,low,exact
-ram,DDR5 Desktop 8GB (1x8GB) 5200,138.98,1,low,exact
-ram,DDR5 Desktop 8GB (1x8GB) 6000,129.97,1,low,exact
 ram,DDR5 Desktop 96GB (2x48GB),1106.02,1,low,exact
-ram,DDR4 Desktop 16GB,71.13,561,high,fallback
-ram,DDR4 Desktop 32GB,162.19,311,high,fallback
-ram,DDR4 Desktop 8GB,32.09,267,high,fallback
-ram,DDR5 Desktop 32GB,396.18,163,high,fallback
-ram,DDR5 Desktop 16GB,204.96,132,high,fallback
-ram,DDR5 Desktop 64GB,799.99,80,high,fallback
-ram,DDR4 Desktop 64GB,362.75,67,high,fallback
-ram,DDR5 Desktop 8GB,99.99,21,high,fallback
-ram,DDR4 Desktop 128GB,794.5,14,high,fallback
-ram,DDR5 Desktop 48GB,605.93,11,high,fallback
+ram,DDR4 Desktop 16GB,76.01,424,high,fallback
+ram,DDR4 Desktop 32GB,170.19,249,high,fallback
+ram,DDR5 Desktop 32GB,399.79,140,high,fallback
+ram,DDR5 Desktop 16GB,210.19,89,high,fallback
+ram,DDR5 Desktop 64GB,799.99,71,high,fallback
+ram,DDR4 Desktop 64GB,367.19,62,high,fallback
+ram,DDR4 Desktop 128GB,799.0,13,high,fallback
+ram,DDR5 Desktop 48GB,622.96,10,high,fallback
 ram,DDR5 Desktop 96GB,1374.96,8,high,fallback
-ram,DDR4 Desktop 48GB,129.99,4,high,fallback
-ram,DDR4 Desktop 24GB,78.67,3,high,fallback
 ram,DDR5 Desktop 128GB,2552.86,2,low,fallback
-ram,DDR4 Desktop 40GB,188.8,2,low,fallback
-ram,DDR4 Desktop 12GB,25.63,1,low,fallback
-ram,DDR4 Desktop 96GB,300.0,1,low,fallback
+ram,DDR4 Desktop 24GB,51.25,2,low,fallback
+ram,DDR4 Desktop 48GB,106.0,1,low,fallback
 gpu,RTX 3060 12GB,353.04,137,high,exact
 gpu,RTX 3070,315.1,126,high,exact
 gpu,RTX 3090,1673.75,120,high,exact

@@ -102,7 +102,7 @@ STOP = {"MOTHERBOARD", "MOBO", "ATX", "MATX", "MICROATX", "MICRO", "MINI", "ITX"
         "TESTED", "HDMI", "M.2", "USB", "AND", "FOR", "CPU", "RGB", "4-DIMM", "2-DIMM"}
 OEM_OR_LAPTOP = re.compile(r"laptop|notebook|xps|pavilion|thinkpad|latitude|inspiron|optiplex|"
                            r"elitedesk|prodesk|thinkcentre|vostro|precision|macbook|chromebook|oem|"
-                           r"supermicro|server|\bdell\b|\bhp\b|lenovo|acer", re.I)
+                           r"supermicro|server|\bdell\b|\bhp\b|lenovo|\bacer\b", re.I)
 MOBO_JUNK = re.compile(r"for parts|not working|broken|bent pin|missing pin|damaged|as[- ]is|untested|"
                        r"read desc|shield only|backplate only|no post|won'?t post|parts only|repair", re.I)
 COMBO = re.compile(r"\bcombo\b|w/\s*cpu|with\s*cpu|\+\s*cpu|&\s*cpu|\bcpu\b.*\bram\b|\bbundle\b", re.I)
@@ -135,15 +135,80 @@ RAM_JUNK = re.compile(r"for parts|not working|broken|damaged|as[- ]is|untested|r
                       r"\blot\b|bulk|heat ?sink only|no ram", re.I)
 
 
+# Canonical RAM form-factor & OEM classifiers (shared with scanner.py, deal_decision.py, active_bin.py, compat.py).
+# OEM/retail SODIMM part numbers and JEDEC -SA..-SE codes (zero false positives in descriptions).
+SODIMM_PART_NUMBERS = re.compile(
+    r"\b(?:pc[345]l?-)?\d{4}[a-z]{0,2}-s[a-e]\d?(?:-\d+)?\b|"
+    r"\bm471[a-z0-9]+|\bm425[a-z0-9]+|"
+    r"\bhma[a48][a-z0-9]*gs[a-z0-9]*|\bhmcg[a-z0-9]*b?s[abc]\d[a-z0-9]*|\bhmt[a-z0-9]*s6[a-z0-9]*|"
+    r"\bmta[a-z0-9]*(?:sf[a-z0-9]*|hz\b)|\bmtc[a-z0-9]*sc[a-z0-9]*|"
+    r"\bct\d+g\d+(?:sf[a-z0-9]+|c\d+s\d)\b|"
+    r"\b(?:hx|kf)[345]\d{2}s\d+[a-z0-9/-]*|\bkvr\d{2}s\d+[a-z0-9/-]*|"
+    r"\b(?:kkrvfx|kmkyf9|cbd\d{2}d[45]s|lv\d{2}d[45]s|acr\d{2}d[45]s|hp\d{2}d[45]s|msi\d{2}d[45]s)[a-z0-9-]*|"
+    r"\bcms[xo]\d+gx[345][a-z0-9]*|\bf[345]-[a-z0-9-]+grs[a-z0-9]*\b|"
+    r"\bad[345]s\d+[a-z0-9-]*|\b(?:ted|tt|tpd)[45]s\d+[a-z0-9-]*|"
+    r"\bpsd[45]\d+g\d+s\b|\bps[45]s\d+[a-z0-9-]*|\bst\d+so\d+[a-z0-9-]*|\brms[a-z]\d{3,}[a-z0-9-]*",
+    re.I,
+)
+# Unambiguous SODIMM phrases + part numbers.
+SODIMM_STRICT = re.compile(
+    r"\bso[\s-]*dimm\b|\bsodimm\b|\bcsodimm\b|small[\s-]+outline|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|"
+    r"\blpcamm2?\b|\bcamm2\b|\b(?:fury|hyperx)\s+impact\b|" + SODIMM_PART_NUMBERS.pattern,
+    re.I,
+)
+# Broader laptop RAM clues for titles and item specifics (avoid matching store footer boilerplate in descriptions).
+LAPTOP_RAM = re.compile(
+    SODIMM_STRICT.pattern + r"|\blaptop\b|\bnotebook\b|\bmacbook\b|\bimac\b|mac[\s-]+mini",
+    re.I,
+)
+# Server / workstation / ECC RAM part numbers (zero false positives in descriptions).
+SERVER_RAM_PART_NUMBERS = re.compile(
+    r"\bpc[345]l?-\d+[a-z]*[re]\b|\bm393[a-z0-9]+|\bm321[a-z0-9]+|"
+    r"\bhma[a48][a-z0-9]*gr[a-z0-9]*|\bhmcg[a-z0-9]*b?r[abc]\d[a-z0-9]*|\bmtc[a-z0-9]*rc[a-z0-9]*",
+    re.I,
+)
+# Server / workstation / ECC RAM (words + part numbers).
+SERVER_RAM_STRICT = re.compile(
+    r"(?<!non-)(?<!non )\becc\b|\bregistered\b|\bl?rdimm\b|\bserver\b|\breg\s+ecc\b|\becc\s+reg\b|"
+    + SERVER_RAM_PART_NUMBERS.pattern,
+    re.I,
+)
+# Known consumer desktop gaming RAM product lines (heatspreader kits; excludes laptop Impact/CMSX/GRS lines).
+DESKTOP_GAMING_RAM = re.compile(
+    r"\b(?:vengeance|dominator|ripjaws|trident\s*z|flare\s*x|aegis|sniper\s*x|royal|"
+    r"fury\s+(?:beast|renegade)|hyperx\s+(?:fury|predator|savage)|ballistix|crucial\s+pro|"
+    r"t-?force|t-?create|vulcan|delta\s*rgb|dark\s*z|night\s*hawk|viper|spectrix|gammix|lancer|"
+    r"xlr8|xpower|oloy|geil|orion|super\s*luce|evo\s*potenza|lexar\s+(?:ares|thor)|"
+    r"klevv|cras|bolt\s*x|redline|toughram|predator\s+(?:vesta|hera|pallas)|v-?color|skywalker|manta|"
+    r"corsair|g\.?\s*skill|patriot|teamgroup|team\s+group|xpg)\b",
+    re.I,
+)
+# Bare green OEM pulls / no-heatsink memory modules (not gaming desktop RAM kits).
+OEM_BARE_RAM = re.compile(
+    r"does\s+not\s+include\s+a\s+heat\s*sink|\bno\s+heat\s*(?:sink|spreader)s?\b|"
+    r"\bwithout\s+(?:a\s+)?heat\s*(?:sink|spreader)s?\b|\bbare\s+pcb\b|\bgreen\s+pcb\b|"
+    r"\b1rx16\b|\bsk\s*hynix\b|\bhynix\b|\bnanya\b|\belpida\b|\bramaxel\b|\bsmart\s+modular\b|"
+    r"\bhma[a48][a-z0-9]{4,}|\bhmcg[a-z0-9]{4,}|\bm378[a-z0-9]+|\bm323[a-z0-9]+|"
+    r"\bmta\d+atf[a-z0-9]+|\bmtc\d+c[a-z0-9]+|\bkvr\d{2}[a-z]\d+[a-z0-9/-]*|"
+    r"\bad[45]u\d+[a-z0-9-]*|\bct\d+g\d+(?:df[a-z0-9]+|c\d+u\d)\b",
+    re.I,
+)
+# Positive desktop form-factor confirmation in title or specifics.
+DESKTOP_FORM_CONFIRM = re.compile(
+    r"\bdesktop\b|288[\s-]*pin|\budimm\b|(?<!so[\s-])(?<!so)\bdimm\b",
+    re.I,
+)
+
+
 def extract_ram(title):
     t = re.sub(r"\bso[\s-]+dimm\b", "sodimm", title.lower())
     gen = re.search(r"ddr\s?([345])|\bpc([345])[l]?-", t)
     if not gen:
         return None
     gen = f"DDR{gen[1] or gen[2]}"
-    if re.search(r"(?<!non-)(?<!non )\becc\b|registered|\brdimm|lrdimm|server|\breg\b", t):
+    if SERVER_RAM_STRICT.search(t) or re.search(r"\breg\b", t):
         form = "Server"
-    elif re.search(r"sodimm|small[\s-]+outline|laptop|notebook|macbook|260[\s-]*pin|262[\s-]*pin|204[\s-]*pin|\bimac\b|mac[\s-]+mini|\bm471[a-z0-9]+|\bhma8[a-z0-9]*gs[a-z0-9]*|\bmta[a-z0-9]*sf[a-z0-9]*|\bct\d+g\d+sfd", t):
+    elif LAPTOP_RAM.search(t):
         form = "Laptop"
     else:
         form = "Desktop"

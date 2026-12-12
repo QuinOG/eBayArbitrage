@@ -578,7 +578,8 @@ def part_specs(category, part):
         spec.update({"sticks": sticks, "stick_gb": stick_gb, "ram_gb": total})
         form = str(given.get("module_form") or "").lower()
         if not form:
-            form = "sodimm" if re.search(r"\bso[\s-]?dimm\b|\blaptop\b|\bnotebook\b", name, re.I) else "desktop"
+            from data.sold_parser import LAPTOP_RAM as _LAPTOP_RAM_RE
+            form = "sodimm" if _LAPTOP_RAM_RE.search(name) else "desktop"
         spec["module_form"] = form
         spec["registered"] = bool(given.get("registered")) or bool(re.search(r"\b(?:rdimm|registered|lrdimm|server)\b", name, re.I))
         spec["ecc"] = bool(given.get("ecc")) or bool(re.search(r"\becc\b", name, re.I))
