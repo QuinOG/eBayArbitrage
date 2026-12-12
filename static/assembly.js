@@ -69,22 +69,18 @@ function profitFor(ctx){
  return profit==null?'Unpriced':(profit>0?'+':'')+money(profit);
 }
 function selectedSlot(p,ctx){return ctx.slots.find(s=>s.source==='listing'&&s.id===p.id)}
-function offerTargets(p){
- if(!p||!p.market||p.market<=0)return [];
- const cap=p.asking!=null?p.asking:p.price;
- const mktSteps=[30,25,20].map(pct=>({label:pct+'% off mkt',amount:Math.floor(p.market*(1-pct/100))}))
-  .filter(s=>s.amount>=1&&(cap==null||s.amount<cap));
- const raw=mktSteps.length?mktSteps:(cap!=null?[15,10,5].map(pct=>({label:pct+'% off ask',amount:Math.floor(cap*(1-pct/100))})).filter(s=>s.amount>=1&&s.amount<cap):[]);
- const seen=new Set();
- return raw.filter(s=>{if(seen.has(s.amount))return false;seen.add(s.amount);return true});
+function offerAmount(p){
+ if(!p||!p.market||p.market<=0)return null;
+ const amt=Math.floor(p.market*0.7);
+ return amt>=1?amt:null;
 }
 function action(p,matched){
  if(live()){
   const url=safeUrl(p.url,'ebay.com');
   if(url){
-   const targets=p.bestOffer?offerTargets(p):[];
-   const offerBtn=targets.length
-    ?'<button type="button" class="offer-action" data-offer="'+targets[0].amount+'" data-url="'+esc(url)+'" title="Copy offer amount and open eBay to submit Best Offer">Offer $'+targets[0].amount+' ('+targets[0].label+')</button>'
+   const amt=p.bestOffer?offerAmount(p):null;
+   const offerBtn=amt!=null
+    ?'<button type="button" class="offer-action" data-offer="'+amt+'" data-url="'+esc(url)+'" title="Copy offer amount and open eBay to submit Best Offer">Offer $'+amt+' (30% off market)</button>'
     :'';
    return '<span class="hero-actions"><a class="orange-action" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">View on eBay '+icon('out')+'</a>'+offerBtn+'</span>';
   }
@@ -93,14 +89,6 @@ function action(p,matched){
  if(matched)return '<button type="button" class="orange-action" data-edit>Build costs '+icon('settings')+'</button>';
  if(p.slot==='ram'||p.id==='8')return '<button type="button" class="orange-action" data-plan>Review build</button>';
  return '<button type="button" class="orange-action" data-swap="'+p.id+'">Use in this build</button>';
-}
-function offerStepsBar(p){
- if(!live()||!p.bestOffer)return '';
- const targets=offerTargets(p);
- if(targets.length<2)return '';
- const url=safeUrl(p.url,'ebay.com');
- const backups=targets.slice(1).map(s=>'<button type="button" class="offer-step" data-copy-offer="'+s.amount+'" data-url="'+esc(url)+'">$'+s.amount+' ('+s.label+')</button>').join('');
- return '<div class="offer-steps" aria-label="Fallback offer amounts"><span>Auto-declined? Copy backup:</span>'+backups+'<span class="offer-toast" aria-live="polite"></span></div>';
 }
 function hero(p,ctx){
  const matched=selectedSlot(p,ctx);
@@ -112,7 +100,7 @@ function hero(p,ctx){
  return '<section class="inspect" aria-label="Selected listing"><div class="hero-copy">'+
  '<div class="kicker"><span aria-hidden="true">✓</span>'+(matched?'Suggested buy':'Market deal')+'</div>'+
  '<h2>'+esc(p.name)+'</h2><button class="build-note" data-plan>'+esc(info)+'</button>'+
- '<div class="decision"><span>'+esc(p.count)+' sold comps</span><button class="total" data-plan><small>'+(matched?'Est. build profit':'Savings')+'</small><b>'+amount+'</b></button>'+action(p,matched)+'</div>'+offerStepsBar(p)+'</div>'+
+ '<div class="decision"><span>'+esc(p.count)+' sold comps</span><button class="total" data-plan><small>'+(matched?'Est. build profit':'Savings')+'</small><b>'+amount+'</b></button>'+action(p,matched)+'</div></div>'+
  '<div class="hero-photo">'+photo(p,true)+'</div></section>';
 }
 function row(p,ctx){
@@ -181,13 +169,14 @@ function focusHero(){
 $('results').onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  const d=b.dataset;
- if('offer' in d||'copyOffer' in d){
-  const amt=d.offer||d.copyOffer;
+ if('offer' in d){
+  const amt=d.offer;
   const url=safeUrl(d.url,'ebay.com');
   if(navigator.clipboard?.writeText)navigator.clipboard.writeText(String(amt)).catch(()=>{});
-  const toast=document.querySelector('.offer-toast');
-  if(toast)toast.textContent='Copied $'+amt;
-  if('offer' in d&&url)window.open(url,'_blank','noopener,noreferrer');
+  const orig=b.textContent;
+  b.textContent='Copied $'+amt;
+  setTimeout(()=>{if(b.isConnected)b.textContent=orig},2000);
+  if(url)window.open(url,'_blank','noopener,noreferrer');
   return;
  }
  if('edit' in d)return edit();
