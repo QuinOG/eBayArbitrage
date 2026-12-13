@@ -150,7 +150,7 @@ document.addEventListener("DOMContentLoaded", async function () {
           <div class="deal-profit">
             <div>
               <span class="profit-label">Delivered cost against used market</span>
-              <strong class="profit-value is-gain">${esc(DV.discountText(dec))}</strong>
+              <strong class="profit-value is-gain">${esc(DV.discountText(dec))}${DV.qualifiedCheckHtml(dec)}</strong>
             </div>
             <span class="confidence" title="${esc(DV.untilText(dec))}">${esc(DV.untilText(dec))}</span>
           </div>
@@ -188,7 +188,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         </td>
         <td>${DV.centsMoney(dec.delivered_cents)}</td>
         <td>${DV.centsMoney(dec.market_cents)}<small>${esc(String(dec.sample_count ?? 0))} sold</small></td>
-        <td class="p is-gain">${esc(DV.discountText(dec))}</td>
+        <td class="p is-gain">${esc(DV.discountText(dec))}${DV.qualifiedCheckHtml(dec)}</td>
         <td>${esc(DV.evidence(dec).label)}</td>
         <td>${esc(DV.untilText(dec))}</td>
         <td class="acts"><div>

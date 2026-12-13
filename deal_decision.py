@@ -379,6 +379,15 @@ def decide(listing, search=None, *, now=None, snapshot_fn=None, min_discount_pct
     discount_pct = None
     if market_cents and market_cents > 0 and delivered is not None:
         discount_pct = round((market_cents - delivered) * 100 / market_cents, 2)
+    if market is None:
+        qualified_sales = 0
+    elif "qualified_sales" in market:
+        qualified_sales = int(market.get("qualified_sales") or 0)
+    elif market.get("source") == "active_bin":
+        qualified_sales = 0
+    else:
+        qualified_sales = int(market.get("sample_count") or 0)
+    min_qualified = getattr(config, "QUALIFIED_SALES_MIN_COUNT", 5)
     return {
         "version": DECISION_VERSION,
         "eligible": not reasons,
@@ -395,6 +404,8 @@ def decide(listing, search=None, *, now=None, snapshot_fn=None, min_discount_pct
         "min_discount_pct": pct,
         "max_delivered_cents": max_delivered_cents(market_cents, pct),
         "sample_count": market["sample_count"] if market else 0,
+        "qualified_sales": qualified_sales,
+        "qualified_sales_verified": qualified_sales >= min_qualified,
         "condition_evidence": evidence,
         "cost": cost,
         "market": market,

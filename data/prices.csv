@@ -1,11 +1,11 @@
 part,model,value,sales,confidence,kind
-cpu,Core i7-8700,65.77,69,high,exact
+cpu,Core i7-8700,65.77,68,high,exact
 cpu,Ryzen 5 5600X,124.99,57,high,exact
 cpu,Core i7-9700,75.79,54,high,exact
 cpu,Ryzen 5 5500,77.59,48,high,exact
-cpu,Core i5-10500T,74.99,47,high,exact
+cpu,Core i5-10500T,74.99,46,high,exact
 cpu,Core i7-10700,120.35,46,high,exact
-cpu,Core i5-10500,80.69,45,high,exact
+cpu,Core i5-10500,80.43,43,high,exact
 cpu,Core i7-12700,185.0,37,high,exact
 cpu,Ryzen 7 3700X,87.02,36,high,exact
 cpu,Ryzen 7 7800X3D,269.57,35,high,exact
@@ -13,25 +13,25 @@ cpu,Ryzen 5 3600,69.99,33,high,exact
 cpu,Core i7-9700K,95.34,32,high,exact
 cpu,Core i9-9900K,180.52,30,high,exact
 cpu,Ryzen 5 9600X,126.79,27,high,exact
-cpu,Ryzen 7 5800X,161.7,27,high,exact
-cpu,Core i5-10400,81.0,24,high,exact
+cpu,Ryzen 7 5800X,161.7,26,high,exact
+cpu,Core i5-10400,82.66,23,high,exact
 cpu,Ryzen 7 9800X3D,348.04,21,high,exact
 cpu,Core i7-8700K,64.59,20,high,exact
 cpu,Ryzen 5 5600G,131.66,20,high,exact
 cpu,Ryzen 5 7600X,116.31,20,high,exact
 cpu,Ryzen 9 3900X,140.13,20,high,exact
-cpu,Core i7-11700,143.33,19,high,exact
 cpu,Ryzen 7 5800X3D,308.84,19,high,exact
 cpu,Ryzen 9 7900X,198.42,19,high,exact
-cpu,Core i5-12500T,106.64,18,high,exact
+cpu,Core i7-11700,141.67,18,high,exact
 cpu,Core i7-13700,210.29,18,high,exact
-cpu,Core i9-12900K,228.93,17,high,exact
+cpu,Core i5-12500T,106.64,17,high,exact
 cpu,Ryzen 7 7700X,156.51,17,high,exact
 cpu,Core i5-10505,83.75,16,high,exact
-cpu,Core i5-12500,116.66,16,high,exact
 cpu,Core i7-10700K,124.99,16,high,exact
-cpu,Core i7-8700T,78.53,16,high,exact
+cpu,Core i9-12900K,228.93,16,high,exact
 cpu,Core i5-10400F,70.66,15,high,exact
+cpu,Core i5-12500,119.82,15,high,exact
+cpu,Core i7-8700T,78.53,15,high,exact
 cpu,Ryzen 5 2600,39.99,15,high,exact
 cpu,Ryzen 9 5950X,299.33,15,high,exact
 cpu,Core i5-10600,83.99,14,high,exact
@@ -39,11 +39,11 @@ cpu,Core i5-12400,109.99,14,high,exact
 cpu,Core i5-13400F,116.56,14,high,exact
 cpu,Ryzen 7 5700G,149.97,14,high,exact
 cpu,Core i7-13700K,227.67,13,high,exact
-cpu,Core i9-10900K,220.37,13,high,exact
 cpu,Core i9-14900K,320.72,13,high,exact
 cpu,Core i5-14400F,130.49,12,high,exact
 cpu,Core i7-12700T,189.5,12,high,exact
 cpu,Core i7-9700T,84.47,12,high,exact
+cpu,Core i9-10900K,222.69,12,high,exact
 cpu,Ryzen 5 2600X,47.1,12,high,exact
 cpu,Ryzen 7 2700X,56.45,12,high,exact
 cpu,Ryzen 9 5900X,224.93,12,high,exact
@@ -217,11 +217,9 @@ mobo,ASRock B450M/AC,72.49,6,high,exact
 mobo,ASUS B450-F GAMING,68.73,6,high,exact
 mobo,ASUS B650E-F GAMING WIFI,96.77,6,high,exact
 mobo,Gigabyte B450M DS3H,72.27,6,high,exact
-mobo,Gigabyte Z790 AORUS ELITE AX,77.34,6,high,exact
 mobo,MSI B450 TOMAHAWK MAX,70.85,6,high,exact
 mobo,MSI B550 TOMAHAWK,87.49,6,high,exact
 mobo,MSI B550M-VC WIFI,77.62,6,high,exact
-mobo,MSI Z790-P WIFI,68.43,6,high,exact
 mobo,ASRock B450M PRO4,60.0,5,high,exact
 mobo,ASRock B550M-C,84.99,5,high,exact
 mobo,ASRock B560M-C,74.99,5,high,exact
@@ -234,14 +232,13 @@ mobo,ASUS B550-PLUS WIFI II,93.9,5,high,exact
 mobo,ASUS B650-A GAMING WIFI,77.48,5,high,exact
 mobo,ASUS Z490-E GAMING,120.0,5,high,exact
 mobo,ASUS Z590-P,114.96,5,high,exact
-mobo,ASUS Z690-P WIFI D4,179.95,5,high,exact
 mobo,ASUS Z790-P WIFI,75.99,5,high,exact
-mobo,Gigabyte B650M AORUS ELITE AX,95.99,5,high,exact
-mobo,Gigabyte B760M GAMING PLUS WIFI,81.0,5,high,exact
 mobo,Gigabyte X570 AORUS ELITE,119.99,5,high,exact
 mobo,Gigabyte X570 AORUS MASTER,269.0,5,high,exact
+mobo,Gigabyte Z790 AORUS ELITE AX,74.7,5,high,exact
 mobo,MSI B550-A PRO,73.6,5,high,exact
 mobo,MSI B760 TOMAHAWK WIFI,89.99,5,high,exact
+mobo,MSI Z790-P WIFI,66.95,5,high,exact
 mobo,ASRock B650I LIGHTNING WIFI,132.75,4,high,exact
 mobo,ASUS A520M-PLUS WIFI,75.0,4,high,exact
 mobo,ASUS B550-F GAMING WIFI,81.12,4,high,exact
@@ -251,6 +248,7 @@ mobo,ASUS X570-E GAMING,211.63,4,high,exact
 mobo,ASUS Z390-E GAMING,129.99,4,high,exact
 mobo,ASUS Z390-P,77.98,4,high,exact
 mobo,ASUS Z490-P,69.99,4,high,exact
+mobo,ASUS Z690-P WIFI D4,174.95,4,high,exact
 mobo,ASUS Z690-PLUS WIFI D4,230.0,4,high,exact
 mobo,ASUS Z790-PLUS WIFI,74.26,4,high,exact
 mobo,Gigabyte B550 AORUS ELITE AX,109.23,4,high,exact
@@ -259,7 +257,9 @@ mobo,Gigabyte B550 UD AC,79.99,4,high,exact
 mobo,Gigabyte B550I AORUS PRO AX,162.47,4,high,exact
 mobo,Gigabyte B550M GAMING X WIFI6,71.0,4,high,exact
 mobo,Gigabyte B650I AORUS ULTRA,148.9,4,high,exact
+mobo,Gigabyte B650M AORUS ELITE AX,97.85,4,high,exact
 mobo,Gigabyte B760M C,49.99,4,high,exact
+mobo,Gigabyte B760M GAMING PLUS WIFI,78.5,4,high,exact
 mobo,MSI B450 TOMAHAWK,75.79,4,high,exact
 mobo,MSI B550 GAMING PLUS,98.74,4,high,exact
 mobo,MSI X570 GAMING PRO CARBON,124.99,4,high,exact
@@ -814,40 +814,40 @@ mobo,NZXT N7 B650E,139.99,1,low,exact
 mobo,NZXT N7 Z590,89.99,1,low,exact
 mobo,NZXT N7 Z790,67.25,1,low,exact
 mobo,NZXT Z590 BLACK MOTHERBOARD-READ,26.82,1,low,exact
-mobo,B550,85.49,89,high,fallback
-mobo,Z790,100.74,80,high,fallback
-mobo,X570,136.88,79,high,fallback
-mobo,Z390,100.4,64,high,fallback
-mobo,B650,76.67,49,high,fallback
-mobo,B450M,69.51,49,high,fallback
-mobo,B550M,79.34,47,high,fallback
-mobo,B450,74.48,44,high,fallback
-mobo,Z690,170.15,42,high,fallback
-mobo,Z590,123.82,39,high,fallback
+mobo,B550,84.97,84,high,fallback
+mobo,Z790,73.44,54,high,fallback
+mobo,X570,129.8,65,high,fallback
+mobo,Z390,98.79,60,high,fallback
+mobo,B650,76.09,48,high,fallback
+mobo,B450M,69.19,48,high,fallback
+mobo,B550M,78.54,45,high,fallback
+mobo,B450,72.87,40,high,fallback
+mobo,Z690,172.2,32,high,fallback
+mobo,Z590,123.82,35,high,fallback
 mobo,Z490,110.12,35,high,fallback
-mobo,X870E,214.88,30,high,fallback
-mobo,B760,63.7,28,high,fallback
-mobo,Z890,137.0,26,high,fallback
-mobo,B650M,71.24,26,high,fallback
-mobo,B760M,62.97,25,high,fallback
-mobo,B850,116.65,24,high,fallback
-mobo,X870,133.13,22,high,fallback
+mobo,X870E,214.88,25,high,fallback
+mobo,B760,61.51,24,high,fallback
+mobo,Z890,132.34,22,high,fallback
+mobo,B650M,72.3,25,high,fallback
+mobo,B760M,61.62,23,high,fallback
+mobo,B850,121.68,23,high,fallback
+mobo,X870,143.47,17,high,fallback
 mobo,B660M,97.46,20,high,fallback
-mobo,B650E,90.81,20,high,fallback
-mobo,B560M,83.06,19,high,fallback
-mobo,X670E,178.65,15,high,fallback
+mobo,B650E,90.81,17,high,fallback
+mobo,B560M,79.12,17,high,fallback
+mobo,X670E,139.99,10,high,fallback
 mobo,B460M,71.9,13,high,fallback
-mobo,A520M,66.49,12,high,fallback
+mobo,A520M,64.99,11,high,fallback
 mobo,Z370,74.96,12,high,fallback
-mobo,B850M,87.35,12,high,fallback
+mobo,B850M,79.99,9,high,fallback
 mobo,B360M,59.99,11,high,fallback
-mobo,B660,79.97,10,high,fallback
-mobo,B650I,151.25,10,high,fallback
-mobo,H310M,52.47,6,high,fallback
+mobo,B660,79.94,9,high,fallback
+mobo,B650I,149.99,9,high,fallback
+mobo,H310M,49.95,5,high,fallback
 mobo,X370,83.42,6,high,fallback
 mobo,Z390M,123.08,6,high,fallback
 mobo,X470,119.99,5,high,fallback
-mobo,B550I,179.0,5,high,fallback
+mobo,B550I,186.03,4,high,fallback
 mobo,B560,76.49,5,high,fallback
 mobo,B860M,89.5,4,high,fallback
 mobo,B350,66.96,4,high,fallback
@@ -894,17 +894,17 @@ mobo,A620AM,49.99,1,low,fallback
 mobo,H370N,133.0,1,low,fallback
 ram,DDR4 Desktop 16GB (2x8GB) 3200,80.96,133,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3200,173.41,94,high,exact
-ram,DDR5 Desktop 32GB (2x16GB) 6000,399.99,76,high,exact
-ram,DDR4 Desktop 16GB (2x8GB) 3600,84.99,59,high,exact
-ram,DDR4 Desktop 16GB (2x8GB) 3000,72.67,56,high,exact
+ram,DDR5 Desktop 32GB (2x16GB) 6000,399.99,75,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 3600,84.58,58,high,exact
+ram,DDR4 Desktop 16GB (2x8GB) 3000,73.47,55,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3600,184.56,53,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 2400,54.91,39,high,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3200,76.37,33,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 6000,225.18,32,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 2666,66.52,31,high,exact
-ram,DDR5 Desktop 64GB (2x32GB) 6000,802.38,26,high,exact
+ram,DDR5 Desktop 64GB (2x32GB) 6000,802.38,25,high,exact
 ram,DDR4 Desktop 64GB (2x32GB) 3200,385.99,18,high,exact
-ram,DDR4 Desktop 64GB (2x32GB) 3600,410.6,15,high,exact
+ram,DDR4 Desktop 64GB (2x32GB) 3600,415.9,14,high,exact
 ram,DDR4 Desktop 32GB (1x32GB) 3200,156.35,13,high,exact
 ram,DDR4 Desktop 32GB (4x8GB) 3200,156.73,13,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 5200,205.72,13,high,exact
@@ -913,10 +913,10 @@ ram,DDR5 Desktop 32GB (2x16GB) 5200,363.31,12,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 3000,154.99,10,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 5600,199.99,10,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 6400,401.49,10,high,exact
-ram,DDR5 Desktop 64GB (2x32GB),800.95,10,high,exact
 ram,DDR4 Desktop 16GB (2x8GB) 2133,57.98,9,high,exact
 ram,DDR4 Desktop 32GB (4x8GB) 3000,140.0,9,high,exact
 ram,DDR5 Desktop 32GB (2x16GB) 5600,389.99,9,high,exact
+ram,DDR5 Desktop 64GB (2x32GB),812.91,9,high,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3000,65.76,8,high,exact
 ram,DDR4 Desktop 16GB (1x16GB) 3600,93.35,8,high,exact
 ram,DDR4 Desktop 16GB (2x8GB),65.78,8,high,exact
@@ -937,9 +937,9 @@ ram,DDR5 Desktop 64GB (2x32GB) 6400,813.01,6,high,exact
 ram,DDR4 Desktop 128GB (4x32GB) 3200,789.99,5,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 2133,124.95,5,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 2400,139.98,5,high,exact
-ram,DDR4 Desktop 32GB (4x8GB) 2400,109.99,5,high,exact
 ram,DDR4 Desktop 64GB (4x16GB) 3600,297.23,5,high,exact
 ram,DDR4 Desktop 32GB (2x16GB) 2666,149.99,4,high,exact
+ram,DDR4 Desktop 32GB (4x8GB) 2400,113.06,4,high,exact
 ram,DDR5 Desktop 16GB (1x16GB) 4800,180.0,4,high,exact
 ram,DDR5 Desktop 16GB (2x8GB),208.34,4,high,exact
 ram,DDR5 Desktop 32GB (1x32GB) 4800,353.1,4,high,exact
@@ -1011,46 +1011,46 @@ ram,DDR5 Desktop 48GB (2x24GB) 6800,605.93,1,low,exact
 ram,DDR5 Desktop 64GB (2x32GB) 4400,855.71,1,low,exact
 ram,DDR5 Desktop 64GB (2x32GB) 6800,799.0,1,low,exact
 ram,DDR5 Desktop 96GB (2x48GB),1106.02,1,low,exact
-ram,DDR4 Desktop 16GB,76.01,424,high,fallback
-ram,DDR4 Desktop 32GB,170.19,249,high,fallback
-ram,DDR5 Desktop 32GB,399.79,140,high,fallback
-ram,DDR5 Desktop 16GB,210.19,89,high,fallback
-ram,DDR5 Desktop 64GB,799.99,71,high,fallback
-ram,DDR4 Desktop 64GB,367.19,62,high,fallback
-ram,DDR4 Desktop 128GB,799.0,13,high,fallback
+ram,DDR4 Desktop 16GB,76.13,417,high,fallback
+ram,DDR4 Desktop 32GB,170.51,247,high,fallback
+ram,DDR5 Desktop 32GB,399.99,139,high,fallback
+ram,DDR5 Desktop 16GB,210.19,87,high,fallback
+ram,DDR5 Desktop 64GB,799.99,68,high,fallback
+ram,DDR4 Desktop 64GB,367.19,60,high,fallback
+ram,DDR4 Desktop 128GB,799.99,11,high,fallback
 ram,DDR5 Desktop 48GB,622.96,10,high,fallback
 ram,DDR5 Desktop 96GB,1374.96,8,high,fallback
 ram,DDR5 Desktop 128GB,2552.86,2,low,fallback
 ram,DDR4 Desktop 24GB,51.25,2,low,fallback
 ram,DDR4 Desktop 48GB,106.0,1,low,fallback
-gpu,RTX 3060 12GB,353.04,137,high,exact
-gpu,RTX 3070,315.1,126,high,exact
-gpu,RTX 3090,1673.75,120,high,exact
-gpu,RTX 3080,471.25,113,high,exact
-gpu,RTX 3060 Ti,282.06,101,high,exact
+gpu,RTX 3060 12GB,354.3,135,high,exact
+gpu,RTX 3070,315.63,125,high,exact
+gpu,RTX 3090,1673.75,118,high,exact
+gpu,RTX 3080,471.71,111,high,exact
+gpu,RTX 3060 Ti,283.35,99,high,exact
 gpu,GTX 1070,95.28,89,high,exact
-gpu,GTX 1080,121.1,74,high,exact
+gpu,GTX 1080,121.1,72,high,exact
 gpu,GTX 1660 SUPER,124.77,70,high,exact
 gpu,RX 5700 XT,187.05,70,high,exact
 gpu,GTX 1080 Ti,183.83,61,high,exact
-gpu,RTX 2080 Ti,359.82,60,high,exact
 gpu,RTX 2060 6GB,160.58,59,high,exact
-gpu,RTX 4060,356.02,56,high,exact
-gpu,RTX 5090,6190.21,56,high,exact
-gpu,RTX 3080 Ti,619.77,53,high,exact
-gpu,RTX 4090,3092.42,52,high,exact
-gpu,RX 6700 XT,369.18,46,high,exact
-gpu,RX 6600,236.89,41,high,exact
+gpu,RTX 4060,356.87,55,high,exact
+gpu,RTX 2080 Ti,353.14,54,high,exact
+gpu,RTX 3080 Ti,622.7,51,high,exact
+gpu,RTX 4090,3100.63,51,high,exact
+gpu,RTX 5090,6213.42,51,high,exact
+gpu,RX 6700 XT,371.52,45,high,exact
 gpu,GTX 1660 Ti,119.87,40,high,exact
 gpu,RTX 2070,199.98,40,high,exact
 gpu,RTX 5080,1839.47,40,high,exact
+gpu,RX 6600,236.89,40,high,exact
 gpu,GTX 1660,104.2,38,high,exact
 gpu,RTX 5070,810.37,38,high,exact
 gpu,RTX 4070,652.33,37,high,exact
 gpu,RX 6600 XT,250.55,36,high,exact
 gpu,RTX 2070 SUPER,215.18,35,high,exact
-gpu,RX 9070 XT,911.74,35,high,exact
-gpu,RTX 5060,430.65,34,high,exact
+gpu,RX 9070 XT,911.74,34,high,exact
+gpu,RTX 5060,433.07,33,high,exact
 gpu,RTX 5060 Ti 16GB,749.59,30,high,exact
 gpu,RTX 3070 Ti,376.56,29,high,exact
 gpu,RTX 4080,1216.13,29,high,exact
@@ -1058,21 +1058,21 @@ gpu,GTX 1070 Ti,109.8,27,high,exact
 gpu,RTX 2080,243.66,27,high,exact
 gpu,RTX 5070 Ti,1316.28,27,high,exact
 gpu,RX 7900 XTX,1275.98,27,high,exact
-gpu,RTX 2060 SUPER,204.16,25,high,exact
 gpu,RX 9060 XT,610.83,25,high,exact
+gpu,RTX 2060 SUPER,203.59,24,high,exact
 gpu,RTX 2080 SUPER,249.98,24,high,exact
-gpu,RX 6800 XT,484.88,24,high,exact
 gpu,RTX 3050 8GB,216.7,23,high,exact
+gpu,RX 6800 XT,492.17,23,high,exact
 gpu,RTX 4070 Ti,766.23,22,high,exact
 gpu,RTX 3050 6GB,218.24,21,high,exact
-gpu,RTX 4060 Ti 8GB,403.44,21,high,exact
 gpu,RTX 4070 Ti SUPER,1043.38,21,high,exact
-gpu,RX 5600 XT,149.26,21,high,exact
+gpu,RTX 4060 Ti 8GB,403.44,20,high,exact
 gpu,RTX 4070 SUPER,713.66,20,high,exact
+gpu,RX 5600 XT,149.26,20,high,exact
 gpu,RTX 5060 Ti 8GB,498.74,16,high,exact
 gpu,RX 7900 XT,829.88,16,high,exact
-gpu,RTX 3090 Ti,1723.01,14,high,exact
 gpu,RX 7600,311.03,14,high,exact
+gpu,RTX 3090 Ti,1729.8,13,high,exact
 gpu,RX 5700,179.94,13,high,exact
 gpu,RTX 4060 Ti 16GB,699.97,12,high,exact
 gpu,RTX 4080 SUPER,1399.32,12,high,exact
@@ -1083,8 +1083,8 @@ gpu,RX 7800 XT,646.2,7,high,exact
 gpu,RX 9070,815.78,7,high,exact
 gpu,RX Vega 56,88.6,7,high,exact
 gpu,RTX 2060 (VRAM unknown),155.6,6,high,exact
-gpu,RTX 2060 12GB,271.33,6,high,exact
 gpu,RX 6950 XT,570.45,6,high,exact
+gpu,RTX 2060 12GB,274.39,5,high,exact
 gpu,RTX 5050,379.95,5,high,exact
 gpu,RX 6650 XT,291.7,5,high,exact
 gpu,RX 6750 XT,350.0,5,high,exact

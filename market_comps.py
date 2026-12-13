@@ -354,6 +354,26 @@ def _median_floor(values):
     return ordered[mid] if n % 2 else (ordered[mid - 1] + ordered[mid]) // 2
 
 
+def filter_qualified_rows(rows, *, min_for_trim=None, low_pct=None, high_pct=None):
+    """
+    Keep qualified sales from a list of comp dicts (each with integer total_cents).
+    When there are at least min_for_trim (default 5) sales, drop outliers outside
+    [-low_pct%, +high_pct%] of the exact median (default 0.5x to 2.0x median).
+    """
+    min_n = getattr(config, "QUALIFIED_SALES_MIN_COUNT", 5) if min_for_trim is None else min_for_trim
+    lo_pct = getattr(config, "QUALIFIED_SALES_LOW_PCT", 50) if low_pct is None else low_pct
+    hi_pct = getattr(config, "QUALIFIED_SALES_HIGH_PCT", 100) if high_pct is None else high_pct
+    if len(rows) < min_n:
+        return list(rows)
+    ordered = sorted(r["total_cents"] for r in rows)
+    n = len(ordered)
+    mid = n // 2
+    two_med = 2 * ordered[mid] if n % 2 else ordered[mid - 1] + ordered[mid]
+    low_bound = (100 - lo_pct) * two_med
+    high_bound = (100 + hi_pct) * two_med
+    return [r for r in rows if low_bound <= 200 * r["total_cents"] <= high_bound]
+
+
 def _center_floor(values):
     """
     Robust market center in whole cents (rounded down):
@@ -390,11 +410,14 @@ def snapshot(part, model, *, now=None, comps=None, path=None):
     recent_start = today - timedelta(days=config.COMPS_RECENT_DAYS)
     window = [r for r in rows if window_start <= r["sale_date"] <= today]
     window.sort(key=lambda r: r["sale_date"], reverse=True)
-    totals = [r["total_cents"] for r in window]
-    recent = [r["total_cents"] for r in window if r["sale_date"] >= recent_start]
+    qualified = filter_qualified_rows(window)
+    totals = [r["total_cents"] for r in qualified]
+    recent = [r["total_cents"] for r in qualified if r["sale_date"] >= recent_start]
     result = {
-        "part": part, "model": model, "credible": False, "reasons": [],
-        "market_cents": None, "sample_count": len(window), "total_on_file": len(rows),
+        "part": part, "model": model, "credible": False, "source": "sold_comps", "reasons": [],
+        "market_cents": None, "sample_count": len(qualified), "qualified_sales": len(qualified),
+        "raw_window_count": len(window), "outliers_removed": len(window) - len(qualified),
+        "total_on_file": len(rows),
         "window_days": config.COMPS_WINDOW_DAYS, "low_cents": None, "high_cents": None,
         "q1_cents": None, "q3_cents": None, "newest_sale_date": None, "oldest_sale_date": None,
         "age_days": None, "recent_count": len(recent), "recent_median_cents": None,
@@ -406,11 +429,14 @@ def snapshot(part, model, *, now=None, comps=None, path=None):
     if not window:
         result["reasons"].append("comps_stale")
         return result
-    ids = sorted(f"{r['sale_id'] or r['sale_date'].isoformat()}:{r['total_cents']}" for r in window)
+    if not qualified:
+        result["reasons"].append("comps_insufficient")
+        return result
+    ids = sorted(f"{r['sale_id'] or r['sale_date'].isoformat()}:{r['total_cents']}" for r in qualified)
     result.update(
         market_cents=_center_floor(totals), low_cents=min(totals), high_cents=max(totals),
-        newest_sale_date=window[0]["sale_date"].isoformat(), oldest_sale_date=window[-1]["sale_date"].isoformat(),
-        age_days=(today - window[0]["sale_date"]).days,
+        newest_sale_date=qualified[0]["sale_date"].isoformat(), oldest_sale_date=qualified[-1]["sale_date"].isoformat(),
+        age_days=(today - qualified[0]["sale_date"]).days,
         snapshot_id=hashlib.sha1(f"{part}|{model}|{'|'.join(ids)}".encode()).hexdigest()[:16],
     )
     if len(totals) >= 2:
@@ -418,7 +444,7 @@ def snapshot(part, model, *, now=None, comps=None, path=None):
         result.update(q1_cents=int(q1), q3_cents=int(-(-q3 // 1)))
     if recent:
         result["recent_median_cents"] = _median_floor(recent)
-    if len(window) < config.COMPS_MIN_SAMPLES:
+    if len(qualified) < config.COMPS_MIN_SAMPLES:
         result["reasons"].append("comps_insufficient")
     if not recent:
         result["reasons"].append("comps_stale")
@@ -430,9 +456,9 @@ def snapshot(part, model, *, now=None, comps=None, path=None):
         if Decimal(str(q3)) * 100 - Decimal(str(q1)) * 100 > Decimal(config.COMPS_MAX_IQR_PCT) * result["market_cents"]:
             result["reasons"].append("comps_too_dispersed")
     # The snapshot stays valid until the newest sale is no longer recent, or the Nth newest leaves the window.
-    expiries = [_midnight(window[0]["sale_date"] + timedelta(days=config.COMPS_RECENT_DAYS + 1))]
-    if len(window) >= config.COMPS_MIN_SAMPLES:
-        nth = window[config.COMPS_MIN_SAMPLES - 1]["sale_date"]
+    expiries = [_midnight(qualified[0]["sale_date"] + timedelta(days=config.COMPS_RECENT_DAYS + 1))]
+    if len(qualified) >= config.COMPS_MIN_SAMPLES:
+        nth = qualified[config.COMPS_MIN_SAMPLES - 1]["sale_date"]
         expiries.append(_midnight(nth + timedelta(days=config.COMPS_WINDOW_DAYS + 1)))
     result["valid_until"] = iso_utc(min(expiries))
     result["credible"] = not result["reasons"]
@@ -488,6 +514,7 @@ def active_bin_snapshot(part, model, *, now=None, sold_fallback=None):
         "reasons": [],
         "market_cents": market_cents,
         "sample_count": sales,
+        "qualified_sales": 0,
         "total_on_file": sales,
         "window_days": config.ACTIVE_BIN_TTL_DAYS,
         "low_cents": to_cents(rec.get("raw_floor")) or market_cents,
@@ -520,17 +547,20 @@ def prices_csv_snapshot(part, model, *, now=None):
     market_cents = to_cents(row.get("value"))
     if market_cents is None or market_cents <= 0:
         return None
-    sales = max(1, int(row.get("sales") or 1))
+    sales = max(0, int(row.get("sales") or 0))
+    source = row.get("kind") or "prices_csv"
+    qualified_sales = 0 if source == "active_bin" else sales
     now = now or utc_now()
     valid_dt = now + timedelta(days=1)
     return {
         "part": part,
         "model": model,
         "credible": True,
-        "source": row.get("kind") or "prices_csv",
+        "source": source,
         "reasons": [],
         "market_cents": market_cents,
         "sample_count": sales,
+        "qualified_sales": qualified_sales,
         "total_on_file": sales,
         "window_days": 90,
         "low_cents": market_cents,

@@ -415,6 +415,24 @@ def classify(sale):
     return models[0], "ok"
 
 
+def filter_qualified_prices(values, *, min_for_trim=5, low_pct=50, high_pct=100):
+    """
+    Drop price outliers outside [-low_pct%, +high_pct%] of the exact median
+    (default 0.5x to 2.0x median) when an item has at least min_for_trim (default 5) sales.
+    Uses integer cents to match market_comps.filter_qualified_rows exactly.
+    """
+    if len(values) < min_for_trim:
+        return list(values)
+    cents = [int(round(v * 100)) for v in values]
+    ordered = sorted(cents)
+    n = len(ordered)
+    mid = n // 2
+    two_med = 2 * ordered[mid] if n % 2 else ordered[mid - 1] + ordered[mid]
+    low_bound = (100 - low_pct) * two_med
+    high_bound = (100 + high_pct) * two_med
+    return [v for v, c in zip(values, cents) if low_bound <= 200 * c <= high_bound]
+
+
 def center_value(values):
     """Average of middle 5 sales when n >= 25, middle 3 when n >= 15, else median."""
     ordered = sorted(values)
@@ -473,14 +491,16 @@ def main(paths, kind="cpu", *, min_spec=False):
 
     rows = []
     for (brand, model), items in groups.items():
-        use = [t for _, t in items]  # best offers were already set aside above
+        use = filter_qualified_prices([t for _, t in items])  # best offers were already set aside above
+        if not use:
+            continue
         rows.append(dict(
             brand=brand, model=model,
             value=center_value(use),
-            sales=len(items),
+            sales=len(use),
             used_for_value=len(use),
-            low=round(min(t for _, t in items), 2),
-            high=round(max(t for _, t in items), 2),
+            low=round(min(use), 2),
+            high=round(max(use), 2),
             last_sold=max(s["date"] for s, _ in items).date(),
             flag="" if len(use) >= MIN_SALES else "low data",
         ))
@@ -504,7 +524,9 @@ def main(paths, kind="cpu", *, min_spec=False):
             w = csv.writer(f)
             w.writerow(["chipset", "value", "sales", "low", "high"])
             for c, ts in sorted(chips.items(), key=lambda x: -len(x[1])):
-                w.writerow([c, center_value(ts), len(ts), min(ts), max(ts)])
+                q = filter_qualified_prices(ts)
+                if q:
+                    w.writerow([c, center_value(q), len(q), min(q), max(q)])
         print("Wrote mobo_chipset_table.csv (fallback value by chipset when a model has low data).")
 
     if kind == "ram":
@@ -516,7 +538,9 @@ def main(paths, kind="cpu", *, min_spec=False):
             w = csv.writer(f)
             w.writerow(["type_and_total", "value", "sales", "low", "high"])
             for c, ts in sorted(caps.items(), key=lambda x: -len(x[1])):
-                w.writerow([c, center_value(ts), len(ts), min(ts), max(ts)])
+                q = filter_qualified_prices(ts)
+                if q:
+                    w.writerow([c, center_value(q), len(q), min(q), max(q)])
         print("Wrote ram_capacity_table.csv (fallback value by DDR type + form + total GB).")
 
     print(f"Read {len(sales)} sales ({len(unique)} unique) from {len(paths)} file(s).")

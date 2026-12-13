@@ -155,6 +155,9 @@ COMPS_MIN_SAMPLES = 8         # comparable sales needed inside the window
 COMPS_RECENT_DAYS = 7         # at least one sale this recent
 COMPS_MAX_IQR_PCT = 25        # suppress when the middle half spans more than this % of the median
 COMPS_RECENT_MIN_SAMPLES = 3  # recent sales needed before their median can veto a discount
+QUALIFIED_SALES_MIN_COUNT = 5     # qualified sold comps needed for the verified badge (and to trigger outlier trim)
+QUALIFIED_SALES_LOW_PCT = 50      # cut sales more than 50% below median (0.5x) when raw sales >= 5
+QUALIFIED_SALES_HIGH_PCT = 100    # cut sales more than 100% above median (2.0x) when raw sales >= 5
 
 # --- Strict Active Buy-It-Now (BIN) Pricing Algorithm ---
 # Uses the official eBay Browse API to fetch active used Buy-It-Now listings,

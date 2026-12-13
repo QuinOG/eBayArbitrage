@@ -17,7 +17,7 @@ const demo=[
  ['gpu','RTX 3060 Ti',160,200,12],['cpu','Ryzen 5 5600',72,90,24],['mobo','MSI B550-A PRO',68,80,15],
  ['gpu','RX 6700 XT',176,220,18],['cpu','Ryzen 7 5700X',102,120,16],['gpu','RTX 3070',187,220,22],
  ['mobo','ASUS TUF B550-Plus',90,100,13],['ram','Corsair 32 GB DDR4',36,40,11],['cpu','Ryzen 5 7600',120,160,21]
-].map(([slot,name,price,market,count],id)=>({id:String(id),slot,name,price,market,count,created:100-id,source:'listing'}));
+].map(([slot,name,price,market,count],id)=>({id:String(id),slot,name,price,market,count,qualifiedSales:count,qualifiedVerified:count>=5,created:100-id,source:'listing'}));
 const baseline={sale:650,kit:50,extras:155};
 let costs={...baseline}, chosen={}, open=null, filter='', api=null, planIndex=0, generation=0, timer;
 const live=()=>$('mode').value==='live';
@@ -35,7 +35,9 @@ function collect(){
  }
  const listings=(api?.listings||[]).filter(l=>l.deal_decision?.eligible&&Date.parse(l.deal_decision.expires_at)>Date.now()).map(l=>{
   const d=l.deal_decision;
-  return {slot:d.part,id:String(l.item_id||l.listing_url||l.title),name:d.variant||l.title,price:d.delivered_cents/100,market:d.market_cents/100,count:d.sample_count,source:'listing',url:l.listing_url,image:l.image_url,title:l.title,evidence:d.condition_evidence,bestOffer:!!l.best_offer,asking:l.price??null,created:Date.parse(l.created)||0,expires:d.expires_at};
+  const qSales=typeof d.qualified_sales==='number'?d.qualified_sales:(d.market?.source==='active_bin'?0:(d.sample_count||0));
+  const qVerified=typeof d.qualified_sales_verified==='boolean'?d.qualified_sales_verified:qSales>=5;
+  return {slot:d.part,id:String(l.item_id||l.listing_url||l.title),name:d.variant||l.title,price:d.delivered_cents/100,market:d.market_cents/100,count:d.sample_count,qualifiedSales:qSales,qualifiedVerified:qVerified,source:'listing',url:l.listing_url,image:l.image_url,title:l.title,evidence:d.condition_evidence,bestOffer:!!l.best_offer,asking:l.price??null,created:Date.parse(l.created)||0,expires:d.expires_at};
  });
  const plans=[api?.plan?.recommendation,...(api?.plan?.alternatives||[])].filter(Boolean);
  const plan=plans[planIndex];
@@ -104,11 +106,16 @@ function hero(p,ctx){
  '<div class="decision"><span>'+esc(p.count)+' sold comps</span><button class="total" data-plan><small>'+(matched?'Est. build profit':'Savings')+'</small><b>'+amount+'</b></button>'+action(p,matched)+'</div></div>'+
  '<div class="hero-photo">'+photo(p,true)+'</div></section>';
 }
+function qualifiedCheck(p){
+ if(!p.qualifiedVerified)return '';
+ const tip=p.qualifiedSales+' qualified sales (5+ sold comps within -50% to +100% of median)';
+ return '<span class="qualified-check" title="'+esc(tip)+'" aria-label="'+esc(tip)+'"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg></span>';
+}
 function row(p,ctx){
  const key=selectedSlot(p,ctx)?p.slot:'list'+p.id;
  return '<button class="scan-row" aria-pressed="'+(p.id===open)+'" data-open="'+esc(key)+'" data-id="'+esc(p.id)+'">'+
  '<span class="deal-name"><span class="scan-thumb">'+photo(p)+'</span>'+esc(p.name)+'</span>'+
- '<strong>'+money(p.price)+'</strong><span>'+money(p.market)+'</span><strong class="saving">'+Math.floor((1-p.price/p.market)*100+1e-8)+'%</strong></button>';
+ '<strong>'+money(p.price)+'</strong><span>'+money(p.market)+'</span><strong class="saving">'+Math.floor((1-p.price/p.market)*100+1e-8)+'%'+qualifiedCheck(p)+'</strong></button>';
 }
 function buildPanel(ctx){
  const {slots,plans,plan}=ctx;

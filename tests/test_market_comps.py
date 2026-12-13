@@ -164,12 +164,44 @@ class ActiveBinSnapshotTest(unittest.TestCase):
             self.assertEqual(snap["source"], "active_bin")
             self.assertEqual(snap["market_cents"], 21000)
             self.assertEqual(snap["sample_count"], 6)
+            self.assertEqual(snap["qualified_sales"], 0)
             capped = market_comps.active_bin_snapshot(
                 "gpu", "RTX 3060 12GB", now=NOW,
                 sold_fallback={"sample_count": 4, "market_cents": 19500},
             )
             self.assertEqual(capped["market_cents"], 19500)
             self.assertIsNone(market_comps.active_bin_snapshot("gpu", "RTX 4090", now=NOW))
+
+
+class QualifiedSalesTest(unittest.TestCase):
+    def rows(self, totals, newest=1, step=1):
+        return [{"sale_id": str(i), "sale_date": TODAY - timedelta(days=newest + i * step), "total_cents": t}
+                for i, t in enumerate(totals)]
+
+    def test_no_trim_below_five_sales(self):
+        rows = self.rows([5000, 20000, 20000, 80000])
+        kept = market_comps.filter_qualified_rows(rows)
+        self.assertEqual(len(kept), 4)
+
+    def test_trims_outside_half_to_double_median_at_five_or_more(self):
+        # Median of 10 sales is 20000; bounds are [10000, 40000] inclusive.
+        totals = [9999, 10000, 19000, 20000, 20000, 20000, 20000, 21000, 40000, 40001]
+        snap = market_comps.snapshot("gpu", "RTX 3060 12GB", now=NOW, comps=self.rows(totals))
+        self.assertEqual(snap["raw_window_count"], 10)
+        self.assertEqual(snap["outliers_removed"], 2)
+        self.assertEqual(snap["sample_count"], 8)
+        self.assertEqual(snap["qualified_sales"], 8)
+        self.assertEqual(snap["low_cents"], 10000)
+        self.assertEqual(snap["high_cents"], 40000)
+        self.assertEqual(snap["source"], "sold_comps")
+
+    def test_trim_dropping_below_five_leaves_unverified(self):
+        # 5 raw sales: median 20000, bounds [10000, 40000]; 2 outliers cut -> 3 qualified remain.
+        totals = [5000, 19000, 20000, 21000, 50000]
+        snap = market_comps.snapshot("gpu", "RTX 3060 12GB", now=NOW, comps=self.rows(totals))
+        self.assertEqual(snap["qualified_sales"], 3)
+        self.assertEqual(snap["outliers_removed"], 2)
+        self.assertEqual(snap["market_cents"], 20000)
 
 
 if __name__ == "__main__":

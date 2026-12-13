@@ -61,6 +61,13 @@ assert.strictEqual(ev.quotes[0].text, "Tested and working");
 assert.strictEqual(DV.evidence(decision({ condition_evidence: "Used, working" })).label, "Used, working");
 assert.strictEqual(DV.evidence({}).label, "No condition evidence");
 
+// Qualified sales green check requires 5+ qualified sold comps (never active_bin).
+assert.strictEqual(DV.isQualifiedSalesVerified(decision({ qualified_sales: 5, qualified_sales_verified: true })), true);
+assert.strictEqual(DV.isQualifiedSalesVerified(decision({ qualified_sales: 4, qualified_sales_verified: false })), false);
+assert.strictEqual(DV.isQualifiedSalesVerified(decision({ qualified_sales: undefined, sample_count: 8, market: { source: "active_bin" } })), false);
+assert.ok(DV.qualifiedCheckHtml(decision({ qualified_sales: 7, qualified_sales_verified: true })).includes("qualified-check"));
+assert.strictEqual(DV.qualifiedCheckHtml(decision({ qualified_sales: 4, qualified_sales_verified: false })), "");
+
 // The evaluator card states the verdict and escapes seller text.
 assert.ok(DV.decisionCard(decision(), NOW).includes("Meets the deal rule"));
 assert.ok(DV.decisionCard(decision({ expires_at: "2026-12-12T11:00:00Z" }), NOW).includes("Expired"));

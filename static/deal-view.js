@@ -63,6 +63,32 @@
     return pct >= 0 ? `${Math.floor(pct)}% below market` : `${Math.ceil(-pct)}% above market`;
   }
 
+  function qualifiedSalesCount(decision) {
+    if (!decision) return 0;
+    if (typeof decision.qualified_sales === "number" && Number.isFinite(decision.qualified_sales)) {
+      return decision.qualified_sales;
+    }
+    const market = decision.market;
+    if (market && typeof market.qualified_sales === "number" && Number.isFinite(market.qualified_sales)) {
+      return market.qualified_sales;
+    }
+    if (market && market.source === "active_bin") return 0;
+    return typeof decision.sample_count === "number" && Number.isFinite(decision.sample_count) ? decision.sample_count : 0;
+  }
+
+  function isQualifiedSalesVerified(decision) {
+    if (!decision) return false;
+    if (typeof decision.qualified_sales_verified === "boolean") return decision.qualified_sales_verified;
+    return qualifiedSalesCount(decision) >= 5;
+  }
+
+  function qualifiedCheckHtml(decision) {
+    if (!isQualifiedSalesVerified(decision)) return "";
+    const n = qualifiedSalesCount(decision);
+    const tip = `${n} qualified sales (5+ sold comps within -50% to +100% of median)`;
+    return `<span class="qualified-check" title="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg></span>`;
+  }
+
   function expiresAt(decision) {
     const t = decision && typeof decision.expires_at === "string" ? Date.parse(decision.expires_at) : NaN;
     return Number.isFinite(t) ? t : null;
@@ -109,7 +135,7 @@
     const reasons = reasonList(decision);
     const sample = typeof decision.sample_count === "number" ? `${decision.sample_count} sold` : "no sales";
     const head = live
-      ? `<p class="decision-verdict is-eligible"><strong>Meets the deal rule</strong><span>${esc(discountText(decision))}</span></p>`
+      ? `<p class="decision-verdict is-eligible"><strong>Meets the deal rule</strong><span>${esc(discountText(decision))}${qualifiedCheckHtml(decision)}</span></p>`
       : decision.eligible === true
         ? `<p class="decision-verdict is-expired"><strong>Expired</strong><span>Reload to recheck price and availability</span></p>`
         : `<p class="decision-verdict is-rejected"><strong>Not a deal</strong><span>Would not appear in the scanner</span></p>`;
@@ -130,5 +156,9 @@
     </div>`;
   }
 
-  root.DealView = { REASONS, reasonText, isPriceData, centsMoney, discountPct, discountText, expiresAt, isLive, untilText, evidence, reasonList, decisionCard, esc };
+  root.DealView = {
+    REASONS, reasonText, isPriceData, centsMoney, discountPct, discountText,
+    qualifiedSalesCount, isQualifiedSalesVerified, qualifiedCheckHtml,
+    expiresAt, isLive, untilText, evidence, reasonList, decisionCard, esc,
+  };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -54,7 +54,9 @@
 .no-deals .scan-tools #refresh{color:var(--accent)}
 @container(max-width:820px){.scan-thumb .cutout{height:auto;width:100%;max-height:none}}
 .scan-row strong{font-weight:650}
-.scan-row .saving{color:var(--accent)}
+.scan-row .saving{color:var(--accent);display:inline-flex;align-items:center;justify-content:flex-end;gap:.24em}
+.qualified-check{display:inline-flex;align-items:center;justify-content:center;width:.76em;height:.76em;min-width:16px;min-height:16px;border-radius:50%;background:#16a34a;color:#fff;flex:none}
+.qualified-check svg{width:68%;height:68%;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .scan-row:hover{background:var(--hover)!important}
 .scan-row[aria-pressed=true]{background:var(--accent-soft)!important;border-radius:9px}
 .scan-row[aria-pressed=true]::before{content:"";position:absolute;left:0;top:10%;height:80%;width:clamp(4px,.72cqw,10px);border-radius:2px;background:var(--action)}

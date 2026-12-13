@@ -136,5 +136,15 @@ class CombineWritesSafely(CombineTestCase):
         self.assertFalse(os.path.exists(self.path("prices.csv.tmp")))
 
 
+class QualifiedPriceFilterTest(unittest.TestCase):
+    def test_keeps_all_below_five(self):
+        self.assertEqual(sold_parser.filter_qualified_prices([10.0, 200.0, 200.0, 900.0]),
+                         [10.0, 200.0, 200.0, 900.0])
+
+    def test_cuts_outside_half_to_double_median(self):
+        vals = [99.99, 100.0, 200.0, 200.0, 200.0, 400.0, 400.01]
+        self.assertEqual(sold_parser.filter_qualified_prices(vals), [100.0, 200.0, 200.0, 200.0, 400.0])
+
+
 if __name__ == "__main__":
     unittest.main()

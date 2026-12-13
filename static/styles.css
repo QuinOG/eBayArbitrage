@@ -890,6 +890,29 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .alt-strategy.is-na span:last-child { color: var(--text-3); }
 
 .is-gain { color: var(--accent); }
+.qualified-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  color: #ffffff;
+  vertical-align: middle;
+  flex: none;
+  transform: translateY(-1px);
+}
+.qualified-check svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .is-flat { color: var(--text); }
 .is-loss { color: var(--red); }
 /* A thin-comp estimate never shouts: it drops to secondary text with an approximate sign. */
