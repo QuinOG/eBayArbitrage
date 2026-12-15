@@ -41,5 +41,13 @@ function draw(){
  $('compare').textContent=all===w?'Both options have the same final proceeds.':'Once all parts sell, parting out brings in '+money(Math.abs(all-w))+(all>w?' more':' less')+' than selling whole.';
  const max=Math.max(1,w,now);$('b1').style.width=w/max*100+'%';$('b2').style.width=Math.max(0,now)/max*100+'%';
 }
-$('desk').oninput=draw;$('desk').onreset=()=>queueMicrotask(draw);$('desk').onsubmit=e=>e.preventDefault();draw();
+$('desk').oninput=draw;
+$('desk').onreset=event=>{
+ event.preventDefault();
+ terms.forEach(([,amount],i)=>{ $('v'+i).value=String(amount); });
+ $('sold').checked=false;
+ draw();
+};
+$('desk').onsubmit=e=>e.preventDefault();
+draw();
 </script></body></html>
