@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC Deal Desk — Sell whole or part out?</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top right,#163640,transparent 53%),#0b111b;color:#eff6ff;font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1030px;margin:auto;padding:30px 5vw 45px}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}header{border-bottom:1px solid #2b3c48;padding-bottom:17px}header strong{letter-spacing:-.5px;font-size:19px}header strong:before{content:"";display:inline-block;width:11px;height:11px;background:#65f4c6;border-radius:3px;margin-right:11px;transform:rotate(45deg)}a,small{color:#7cf2d4}small{font:600 12px monospace;letter-spacing:1.5px}h1{font-size:clamp(29px,5vw,47px);letter-spacing:-.045em;margin:24px 0 5px;line-height:1.15}p{margin:4px 0 20px;color:#b1bfd0}form{display:grid;grid-template-columns:1fr 1.1fr;gap:18px}section{padding:23px;border:1px solid #304151;border-radius:16px;background:#111c29}h2{font-size:19px;margin:0 0 18px}label{font-size:14px;color:#dbe5f2}.money{display:flex;align-items:center;border:1px solid #495d71;background:#0b1420;border-radius:7px;padding:7px 10px;color:#b1bfd0;width:108px;flex-shrink:0}.money:focus-within{outline:2px solid #70e8c6}input[type=number]{font:inherit;color:white;background:none;width:100%;border:0;outline:0;text-align:right;appearance:textfield}input::-webkit-inner-spin-button{appearance:none}.row{margin-bottom:10px}input[type=checkbox]{width:18px;height:18px;accent-color:#7cf2d4;flex-shrink:0}.tick{display:flex;align-items:center;gap:8px;margin:17px 0}button{background:none;font:inherit;font-size:13px;cursor:pointer;border:1px solid #587083;border-radius:7px;color:#dbecf2;padding:6px 11px}button:hover{background:#253349}.bar{height:9px;border-radius:4px;background:#2a3c51;margin-bottom:18px;overflow:hidden}.bar div{height:100%;background:#70e8c6;border-radius:4px}#b2{background:#b5a4ff}output{font-weight:700;font-size:19px;white-space:nowrap}#lead{color:#7cf2d4;font-size:24px;margin:0 0 23px;letter-spacing:-.65px;line-height:1.22}hr{border:0;border-top:1px solid #334556;margin:19px 0}section p,footer{font-size:13px;color:#b1bfd0}section p{margin:10px 0 0}footer{margin-top:20px;flex-wrap:wrap}a{text-underline-offset:3px}#hint{color:#ffd09e} @media(max-width:730px){form{grid-template-columns:1fr}main{padding:20px 4vw}section{padding:17px}header small{font-size:10px;letter-spacing:.7px}.row{gap:8px}}
+</style></head>
+<body><main><header><strong>PC Deal Desk</strong><small>INTERACTIVE SAMPLE</small></header>
+<h1>Sell whole or part out?</h1>
+<p>Compare cash in hand by Friday with what you might collect once every part sells.</p>
+<form id="desk" autocomplete="off">
+<section><div class="row"><h2 style="margin:0">Sample offers</h2><button type="reset">Reset</button></div>
+<div id="inputs"></div>
+<label class="tick"><input type="checkbox" id="sold"> The remaining parts sell by Friday</label>
+<p>Assume the whole PC or the GPU sells by Friday. Enter proceeds after selling fees, before shipping. The whole PC is picked up locally.</p>
+<p id="hint" role="alert"></p></section>
+<section aria-live="polite"><small>CASH BY FRIDAY</small><h2 id="lead"></h2>
+<div class="row">Whole PC <output id="whole"></output></div><div class="bar"><div id="b1"></div></div>
+<div class="row">Part out <output id="now"></output></div><div class="bar"><div id="b2"></div></div>
+<p id="note"></p><hr>
+<div class="row">Part out after all sales <output id="later"></output></div>
+<p id="compare"></p>
+<p>These figures show net proceeds. Subtract your purchase price and any repair costs to calculate profit.</p></section>
+</form>
+<footer><span>Fictional offers in USD. No live listings or account required.</span><a href="https://github.com/QuinOG/eBayArbitrage">View the full project on GitHub ↗</a></footer></main>
+<script>
+const $=id=>document.getElementById(id);
+const terms=[['Full PC pickup offer',250],['GPU sale',180],['GPU shipping',10],['Remaining parts',100],['Remaining shipping',15]];
+$('inputs').innerHTML=terms.map(([label,n],i)=>'<label class="row">'+label+'<span class="money">$<input type="number" min="0" max="99999" required step="0.01" value="'+n+'" id="v'+i+'"></span></label>').join('');
+const money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:n%100?2:0});
+function draw(){
+ const fields=terms.map((x,i)=>$('v'+i));
+ const invalid=fields.some(f=>!f.validity.valid);
+ $('hint').textContent=invalid?'Enter each amount from $0 to $99,999, with up to two decimal places.':'';
+ if(invalid){for(const id of ['whole','now','later','lead','compare','note'])$(id).textContent='—';for(const id of ['b1','b2'])$(id).style.width='0%';return}
+ const [w,g,s,r,t]=fields.map(f=>Math.round(f.valueAsNumber*100));
+ const all=g-s+r-t,now=$('sold').checked?all:g-s,delta=w-now;
+ $('whole').textContent=money(w);$('now').textContent=money(now);$('later').textContent=money(all);
+ $('lead').textContent=delta===0?'Both options pay the same.':(delta>0?'Selling whole':'Parting out')+' pays '+money(Math.abs(delta))+' more.';
+ $('note').textContent=$('sold').checked?'All parts have sold by Friday.':'You still own the remaining parts. Their projected proceeds are excluded from Friday’s cash.';
+ $('compare').textContent=all===w?'Both options have the same final proceeds.':'Once all parts sell, parting out brings in '+money(Math.abs(all-w))+(all>w?' more':' less')+' than selling whole.';
+ const max=Math.max(1,w,now);$('b1').style.width=w/max*100+'%';$('b2').style.width=Math.max(0,now)/max*100+'%';
+}
+$('desk').oninput=draw;
+$('desk').onreset=event=>{
+ event.preventDefault();
+ terms.forEach(([,amount],i)=>{ $('v'+i).value=String(amount); });
+ $('sold').checked=false;
+ draw();
+};
+$('desk').onsubmit=e=>e.preventDefault();
+draw();
+</script></body></html>

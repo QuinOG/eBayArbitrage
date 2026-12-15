@@ -19,6 +19,12 @@ Review listing evidence, set an offer ceiling, scan eBay, and plan builds around
 
 PC Deal Desk is a local Python and Flask workbench for buying used PC hardware. Paste a marketplace listing or load an eBay item, separate stated parts from missing details, and work out what you can pay before contacting the seller.
 
+## Try a sample deal
+
+Download [the standalone calculator](docs/PC-Deal-Desk.html) and open it in a browser. It uses fictional offers and runs offline without eBay credentials or a Flask server.
+
+A local pickup pays $250. Selling all the parts could bring in $255 after shipping. If only the GPU sells by Friday, you have $170 and the remaining parts. Change the offers or the timing to see which choice pays more by the same date. These figures are proceeds before acquisition and repair costs.
+
 ## Features
 
 | Workspace | What you can do |
