@@ -53,6 +53,7 @@ test("vague i7 + RTX flip keeps unknowns honest and compares whole vs part-out",
   await expect(page.locator("#all-in")).toHaveText("$450.00");
   await expect(page.locator("#max-offer")).toHaveText("$390.00");
   await expect(page.locator("#projected-profit")).toHaveText("$90.00");
+  await expect(page.locator("#exit-comparison")).toContainText("Enter $0 for unsold parts in that scenario.");
   const table = page.locator("#exit-comparison table");
   const row = label => table.locator("tr").filter({ has: page.locator("th", { hasText: label }) });
   await expect(row("Gross proceeds").locator("td")).toHaveText(["$650.00", "$500.00"]);
